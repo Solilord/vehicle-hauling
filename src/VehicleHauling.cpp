@@ -2,12 +2,10 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../common/Vehicle.h"
-#include "../transport/BuckMe.h"
 #include "../common/World.h"
 #include "../common/GameText.h"
-#include "CarrierAccess.h"
-#include "MuleSettings.h"
-#include "../transport/TransportMission.h"
+#include "Settings.h"
+#include "Conflict.h"
 #ifndef MULE_TEST
 #include "SteelSpawn.h"
 #endif
@@ -720,7 +718,8 @@ static bool loadedDeck(Ramp &r, Entity car) {
     int i = 0;
     for (float x : {0.f, -1.04f, 1.04f}) {
         for (float y : {.45f, 1.05f, 1.85f}) {
-            Hit d = verticalHit(point(r.truck, r.rear + y, x), r.truck, car);
+            const V at = point(r.truck, r.rear + y, x);
+            Hit d = r.boxed ? deckHit(r, at, car) : verticalHit(at, r.truck, car); // Below the roof.
             float height = d.z - r.road;
             zs[i++] = (d.truck && height > .50f && height < 1.85f) ? height : NAN;
         }
@@ -766,6 +765,9 @@ static void findRoof(Ramp &r) {
         }
     }
 }
+// The player can turn the extra ramp off for boxes. This only stops a new ramp
+// on an empty box: stowing one and getting a car out always stay possible.
+static bool boxRampAllowed(const Ramp &r) { return !r.boxed || settings::boxRamp; }
 // Flat beds are open at the sides and boxes have a roof. An open body with
 // high walls, such as a tipper, is neither and must not take a car.
 static bool walledBed(const Ramp &r) {
@@ -838,7 +840,7 @@ static bool steelAvailable(Entity h) {
         if (onCarrier(h, trace(r, r.rear + y).entity))
             return true;
     findRoof(r);
-    return emptyDeck(r) && !walledBed(r);
+    return boxRampAllowed(r) && emptyDeck(r) && !walledBed(r);
 }
 static Entity steelTarget(Entity &aboard, bool &onFoot) {
     Entity h = driven();
@@ -972,6 +974,8 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
         return abortRamp(r, line);
     if (blocked && carrierBed)
         return abortRamp(r, "Benson: occupied. Press U in the car on the bed.");
+    if (carrierBed && !boxRampAllowed(r))
+        return abortRamp(r, "Ramp: turned off for box bodies in the mod settings.");
     if (carrierBed && (r.boxed || cmd != ForcePlate) && !emptyDeck(r))
         return abortRamp(r, "Benson: load space occupied or closed. Clear it and open the rear.");
     if (carrierBed && walledBed(r))
@@ -1550,6 +1554,12 @@ static void logBody(Entity truck) {
 }
 #include "CarTieDown.inc"
 #include "TrackedCargo.inc"
+namespace carrierAccess {
+static bool stowed(Entity truck);
+#ifdef MULE_TEST
+static bool canAcceptCargo(Entity truck);
+#endif
+}
 #include "ObjectCargo.inc"
 #include "ForkliftCargo.inc"
 #include "BasketControl.inc"
@@ -1559,63 +1569,20 @@ static void logBody(Entity truck) {
 #include "BensonDock.inc"
 
 namespace carrierAccess {
-bool isCarrierModel(uint64_t key) { return carrierModel(key); }
-bool isTrackedModel(uint64_t key) { return trackedModel(key); }
-bool hasTransportBed(Entity truck) { return transporter(truck); }
-bool isNativeLoad(Entity truck, Entity cargo) { return nativeLink(truck, cargo); }
-
-DeckState deckState(Entity truck) {
+static bool stowed(Entity truck) {
     const auto *state = findVehicle(truck);
-    if (!state)
-        return {true, false};
-    return {!state->deck.active() && state->steel.mode == Idle,
-            (state->deck.active() && !state->deck.busy()) ||
-                state->steel.mode == Ready || state->steel.mode == Down};
+    return !state || (!state->deck.active() && state->steel.mode == Idle);
 }
 
-bool canAcceptCargo(Entity truck) {
-    if (!alive(truck) || !parked(truck) || !deckState(truck).stowed || hasDeckObject(truck))
+#ifdef MULE_TEST
+static bool canAcceptCargo(Entity truck) {
+    if (!alive(truck) || !parked(truck) || !stowed(truck) || hasDeckObject(truck))
         return false;
     const auto *known = cargoFor(truck);
     Entity existing{};
     return !(known && known->car.valid()) && canRollDeck(truck, {}, {}, &existing, true) && !existing.valid();
 }
-
-Footprint loadedFootprint(Entity truck, uint64_t truckModel, Footprint body) {
-    const auto *state = findVehicle(truck);
-    if (!state || (!state->deck.active() && state->steel.mode == Idle))
-        return body;
-    auto include = [](Footprint &area, float x, float y) {
-        area.left = std::min(area.left, x);
-        area.right = std::max(area.right, x);
-        area.rear = std::min(area.rear, y);
-        area.front = std::max(area.front, y);
-    };
-    const Entity sheet = state->deck.active() ? state->deck.support.sheet : state->steel.plate;
-    if (same(sheet, Steel)) {
-        alignas(16) V lo{}, hi{};
-        bounds(Steel, lo, hi);
-        auto finite = [](V p) { return isfinite(p.x) && isfinite(p.y) && isfinite(p.z); };
-        if (finite(lo) && finite(hi) && lo.x < hi.x && lo.y < hi.y) {
-            Footprint measured = body;
-            bool complete = true;
-            for (float x : {lo.x, hi.x}) {
-                for (float y : {lo.y, hi.y}) {
-                    V local = GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(truck, point(sheet, y, x, hi.z));
-                    complete &= finite(local);
-                    if (finite(local))
-                        include(measured, local.x, local.y);
-                }
-            }
-            if (complete)
-                return measured;
-        }
-    }
-    const float rear = state->deck.active() ? carrierRear(truck, truckModel) : state->steel.rear;
-    include(body, -1.5f, rear - length - 1.4f);
-    include(body, 1.5f, rear - length - 1.4f);
-    return body;
-}
+#endif
 } // namespace carrierAccess
 
 const char *rampStatus(Entity truck, bool report) {
@@ -1626,14 +1593,12 @@ const char *rampStatus(Entity truck, bool report) {
         Ramp probe{};
         probe.truck = truck;
         char line[180];
-        snprintf(line, sizeof line, "Enhanced Trucks debug: model=%016llx deck=%d steel=%d cargo=%d axes=%.4g/%.4g/%.4g",
+        snprintf(line, sizeof line, "Vehicle Hauling debug: model=%016llx deck=%d steel=%d cargo=%d axes=%.4g/%.4g/%.4g",
                  (unsigned long long)model(truck), state && state->deck.active(),
                  state ? int(state->steel.mode) : 0, state && state->cargo.car.valid(),
                  axis(probe, 0), axis(probe, 1), axis(probe, 2));
         logLine(line);
     }
-    if (transport::mission::usesCarrier(truck))
-        return uiText::get(uiText::Id::BusyJob);
     if (hasDeckObject(truck))
         return uiText::get(uiText::Id::LooseCargo);
     if (state && state->cargo.car.valid())
@@ -1648,7 +1613,7 @@ const char *rampStatus(Entity truck, bool report) {
 }
 
 bool workshopBlocked(Entity truck) {
-    if (transport::mission::usesCarrier(truck) || hasDeckObject(truck))
+    if (hasDeckObject(truck))
         return true;
     const auto *state = findVehicle(truck);
     return state && (state->deck.active() || state->deck.support.sheet.valid() ||
@@ -1691,15 +1656,13 @@ static std::atomic<bool> eHeld{};
 static Station nearby = Station::Outside;
 static Entity nearbyTruck{};
 static void VISE_CALL keyboard(void *, uint32_t key, int32_t down, uint32_t mods) {
-    if (!settings::master)
+    if (!settings::master || conflict::found)
         return;
     const bool alt = mods & VISE_KEY_MOD_ALT, held = mods & VISE_KEY_MOD_REPEAT, up = !down;
     const bool ctrl = mods & VISE_KEY_MOD_CTRL, shift = mods & VISE_KEY_MOD_SHIFT;
     if (key == 'E')
         eHeld = !up && !alt;
     if (up || held || alt)
-        return;
-    if (transport::mission::key(key, ctrl, shift))
         return;
     if (key == VK_OEM_4)
         command = Rearward;
@@ -1860,16 +1823,13 @@ static void leverPrompt(float dt) {
 static void cleanup();
 static void startModules() {
     if (!steelSpawn::init())
-        logLine("Enhanced Trucks steel: unsupported runner TLS or task helpers.");
+        logLine("Vehicle Hauling steel: unsupported runner TLS or task helpers.");
     deckDraw::install();
     carrierSlot::install();
     cabDock::install();
     cargoTracker::install();
-    deckWarning::localBeep::load(L"plugins\\EnhancedTrucks-assets\\warning-v1\\ramp-warning.wav");
-    if (!deckWarning::localBeep::available)
-        deckWarning::localBeep::load(L"plugins\\MuleRamp-assets\\ramp-warning.wav");
+    deckWarning::localBeep::load(L"plugins\\VehicleHauling-assets\\ramp-warning.wav");
     deckWarning::install();
-    transport::mission::install();
 }
 
 static void stopModules() {
@@ -1898,12 +1858,20 @@ static bool removeHooks() {
 
 static void run() {
     float checkIn = 0;
-    bool running = settings::master.load(), removing = false;
+    // Both mods use the same game functions, so only one may run. All plugins
+    // are loaded before scripts start. Look again later for hot loading.
+    conflict::found = conflict::originalLoaded();
+    if (conflict::found)
+        logLine(conflict::message);
+    uint64_t nextConflictCheck = GetTickCount64() + 2000;
+    bool running = settings::master && !conflict::found, removing = false;
     if (running)
         startModules();
-    logLine("Enhanced Trucks 0.9.67 ready. Ramp warning uses the VISE root.");
-    workshopOnline = true;
-    logLine("Enhanced Trucks: SprayGate workshop bridge v1 ready.");
+    workshopOnline = !conflict::found;
+    if (workshopOnline) {
+        logLine("Vehicle Hauling 0.1.0 ready. Ramp warning uses the VISE root.");
+        logLine("Vehicle Hauling: SprayGate workshop bridge v1 ready.");
+    }
     uint64_t last = GetTickCount64();
     for (;;) {
         scriptWait(running ? 0 : 120);
@@ -1913,11 +1881,21 @@ static void run() {
         uiText::refresh(now);
         if (settings::dirty.exchange(false)) {
             if (!settings::save())
-                logLine("Enhanced Trucks: could not save module settings.");
-            if (settings::showVT)
-                logLine(settings::vt() ? "Enhanced Trucks: VT enabled." : "Enhanced Trucks: VT disabled.");
+                logLine("Vehicle Hauling: could not save module settings.");
+            logLine(settings::boxRamp ? "Vehicle Hauling: steel ramp on box bodies on."
+                                      : "Vehicle Hauling: steel ramp on box bodies off.");
         }
-        if (running && !settings::master) {
+        if (now >= nextConflictCheck) {
+            nextConflictCheck = now + 2000;
+            const bool other = conflict::originalLoaded();
+            if (other != conflict::found) {
+                conflict::found = other;
+                workshopOnline = !other;
+                logLine(other ? conflict::message : "Vehicle Hauling: Enhanced Trucks is gone, starting.");
+            }
+        }
+        const bool wanted = settings::master && !conflict::found;
+        if (running && !wanted) {
             stopModules();
             running = false;
             removing = true;
@@ -1925,21 +1903,18 @@ static void run() {
         if (removing) {
             removing = !removeHooks();
             if (!removing)
-                logLine("Enhanced Trucks: modules off, all hooks removed.");
+                logLine("Vehicle Hauling: modules off, all hooks removed.");
         }
-        if (!running && settings::master && !removing) {
+        if (!running && wanted && !removing) {
             startModules();
             running = true;
             checkIn = 0;
-            logLine("Enhanced Trucks: modules enabled.");
+            logLine("Vehicle Hauling: modules enabled.");
         }
         debugMenu::tick();
         steelSpawn::drain();
-        if (!running) {
-            if (!settings::master)
-                transport::mission::tick(dt);
+        if (!running)
             continue;
-        }
         cargoTracker::tick();
         cargoTracker::report();
         deckWarning::report();
@@ -1993,7 +1968,6 @@ static void run() {
         basket::cabUpper.tick(driver,dt);
         trackUnhook.update(driver, dt);
         forkliftCargo::handling.tick(driver, dt);
-        transport::mission::tick(dt);
     }
 }
 static void cleanup() {
@@ -2012,7 +1986,7 @@ static void cleanup() {
     for (auto &state : vehicleStates) {
         eraseVehicle(state);
         // Unlike the game's own trailer hitch, these direct attachments have
-        // no native unhook action once Enhanced Trucks has stopped.
+        // no native unhook action once Vehicle Hauling has stopped.
         if (!game::host || !same(state.entity, state.key))
             continue;
         auto &load = state.cargo;
@@ -2035,13 +2009,16 @@ static void cleanup() {
 } // namespace mule
 
 #ifndef MULE_TEST
+// Tells our own generations apart from Enhanced Trucks, see Conflict.h.
+extern "C" __declspec(dllexport) int vehicle_hauling_v1() { return 1; }
+// SprayGate talks to Enhanced Trucks through this name. Keep it unchanged.
 extern "C" __declspec(dllexport) int gbw_benson_workshop_v1(uint64_t a, uint64_t b, unsigned op) {
     return mule::workshopAccess({a, b}, op);
 }
 VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     mule::settings::load();
     const auto status =
-        game::start(host, info, "Enhanced Trucks", "0.9.67", {game::script<mule::run>}, mule::keyboard);
+        game::start(host, info, "Vehicle Hauling", "0.1.0", {game::script<mule::run>}, mule::keyboard);
     vise_handle_t hint{}; // VISE owns the registration.
     if (status == VISE_OK &&
         (!game::available("overlay_draw") || !host->register_hud ||

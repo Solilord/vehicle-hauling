@@ -42,8 +42,8 @@ static void VISE_CALL toggleMaster(void *, int32_t on) {
     settings::master = on != 0;
     settings::dirty = true;
 }
-static void VISE_CALL toggleTransport(void *, int32_t on) {
-    settings::transport = on != 0;
+static void VISE_CALL toggleBoxRamp(void *, int32_t on) {
+    settings::boxRamp = on != 0;
     settings::dirty = true;
 }
 static void detach() {
@@ -55,10 +55,6 @@ static void detach() {
 }
 static std::atomic<bool> reportRequested{};
 static void VISE_CALL report(void *) { reportRequested = true; }
-static void VISE_CALL requestDeposit(void *) {
-    if (settings::vt())
-        transport::bank::testRequested = true;
-}
 static void tick() {
     if (reportRequested.exchange(false) && settings::master)
         logLine(rampStatus(driven(), true));
@@ -79,8 +75,8 @@ static void tick() {
     if (!api || api->size < sizeof(Api) || api->major != 1 ||
         !api->submenu || !api->toggle || !api->remove || !api->action)
         return;
-    constexpr const char *id = "enhanced_trucks";
-    if (api->submenu(id, "Enhanced Trucks", uiText::get(uiText::Id::Settings), &page) != VISE_OK) {
+    constexpr const char *id = "vehicle_hauling";
+    if (api->submenu(id, "Vehicle Hauling", uiText::get(uiText::Id::Settings), &page) != VISE_OK) {
         page = 0;
         return;
     }
@@ -89,12 +85,10 @@ static void tick() {
     Handle toggle{};
     if (api->toggle(id, uiText::get(uiText::Id::Master), uiText::get(uiText::Id::MasterHelp), settings::master,
                     toggleMaster, nullptr, &toggle) != VISE_OK ||
-        (settings::showVT && api->toggle(id, "VT", uiText::get(uiText::Id::JobHelp), settings::transport,
-                                        toggleTransport, nullptr, &toggle) != VISE_OK) ||
+        api->toggle(id, uiText::get(uiText::Id::BoxRamp), uiText::get(uiText::Id::BoxRampHelp), settings::boxRamp,
+                    toggleBoxRamp, nullptr, &toggle) != VISE_OK ||
         api->action(id, uiText::get(uiText::Id::Log), uiText::get(uiText::Id::LogHelp), report,
-                    nullptr, &toggle) != VISE_OK ||
-        (settings::showVT && api->action(id, uiText::get(uiText::Id::BankTest), uiText::get(uiText::Id::BankHelp),
-                                        requestDeposit, nullptr, &toggle) != VISE_OK))
+                    nullptr, &toggle) != VISE_OK)
         detach();
 }
 } // namespace debugMenu

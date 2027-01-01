@@ -21,12 +21,12 @@ static bool assetPath(wchar_t (&file)[MAX_PATH], DWORD len, const wchar_t *relat
 static void load(const wchar_t *relative) {
     HMODULE core = GetModuleHandleW(L"vise_core.dll");
     if (!core || !assetPath(path, GetModuleFileNameW(core, path, MAX_PATH), relative)) {
-        logLine("Enhanced Trucks warning: cannot resolve the VISE root. Using vehicle audio.");
+        logLine("Vehicle Hauling warning: cannot resolve the VISE root. Using vehicle audio.");
         return;
     }
     const DWORD attributes = GetFileAttributesW(path);
     if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        logLine("Enhanced Trucks warning: missing ramp-warning.wav under VISE plugins. Using vehicle audio.");
+        logLine("Vehicle Hauling warning: missing ramp-warning.wav under VISE plugins. Using vehicle audio.");
         return;
     }
     module = LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -34,9 +34,9 @@ static void load(const wchar_t *relative) {
         playFile = reinterpret_cast<PlayFile>((void *)GetProcAddress(module,"PlaySoundW"));
     available.store(playFile != nullptr, std::memory_order_release);
     if (playFile)
-        logLine("Enhanced Trucks warning: local reversing beep available. Source: VISE plugins.");
+        logLine("Vehicle Hauling warning: local reversing beep available. Source: VISE plugins.");
     else
-        logLine("Enhanced Trucks warning: PlaySoundW unavailable. Using vehicle audio.");
+        logLine("Vehicle Hauling warning: PlaySoundW unavailable. Using vehicle audio.");
 }
 
 static void tick(bool moving) {
@@ -45,17 +45,17 @@ static void tick(bool moving) {
     if (!moving) {
         playFile(nullptr,nullptr,0);
         playing = false;
-        logLine("Enhanced Trucks warning: local reversing beep stopped.");
+        logLine("Vehicle Hauling warning: local reversing beep stopped.");
         return;
     }
     constexpr DWORD asyncLoopFile = 0x00020000 | 0x0008 | 0x0002 | 0x0001; // filename, loop, no default, async
     playing = playFile(path,nullptr,asyncLoopFile) != 0;
     if (playing) {
-        logLine("Enhanced Trucks warning: local reversing beep started.");
+        logLine("Vehicle Hauling warning: local reversing beep started.");
     } else {
         playFile = nullptr;
         available.store(false, std::memory_order_release);
-        logLine("Enhanced Trucks warning: local beep failed to start; using vehicle audio.");
+        logLine("Vehicle Hauling warning: local beep failed to start; using vehicle audio.");
     }
 }
 

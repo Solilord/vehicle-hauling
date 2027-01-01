@@ -112,7 +112,7 @@ static void install() {
         memcmp(image + levelAt, "\x56\x48\x83\xec\x30\xc5\xf8\x29\x74\x24\x20", 11) ||
         memcmp(image + vehicleAt, "\x48\x85\xc9\x74\x1e\x48\x8b\x01", 8) ||
         memcmp(image + sourceAt, "\x44\x0f\xb6\x41\x06\x44\x89\xc2", 8))
-        return logLine("Enhanced Trucks warning: factory reversing audio layout unavailable.");
+        return logLine("Vehicle Hauling warning: factory reversing audio layout unavailable.");
     play = reinterpret_cast<Play>(image + playAt);
     setLevel = reinterpret_cast<SetLevel>(image + levelAt);
     resolveVehicle = reinterpret_cast<Resolve>(image + vehicleAt);
@@ -130,7 +130,7 @@ static void install() {
                   hookInstall(image + alarmAt, (void *)flashing, (void **)&originalAlarm,
                               alarmCode, sizeof alarmCode) > 0;
     char line[110];
-    snprintf(line, sizeof line, "Enhanced Trucks warning: reversing audio hook=%d, factory flash hook=%d.", sound, lights);
+    snprintf(line, sizeof line, "Vehicle Hauling warning: reversing audio hook=%d, factory flash hook=%d.", sound, lights);
     logLine(line);
 }
 
@@ -138,7 +138,7 @@ static void report() {
     static bool printed{};
     if (!printed && requestedSound.load(std::memory_order_relaxed)) {
         printed = true;
-        logLine("Enhanced Trucks warning: requested factory reversing cue for moving load equipment.");
+        logLine("Vehicle Hauling warning: requested factory reversing cue for moving load equipment.");
     }
 }
 #endif

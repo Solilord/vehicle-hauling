@@ -45,11 +45,9 @@ static void run() {
     using namespace localBeep;
     wchar_t blank[MAX_PATH]{};
     assert(!assetPath(blank,0,L"x") && !assetPath(blank,MAX_PATH,L"x"));
-    for (bool integrated : {true, false}) {
-        const auto asset = integrated ? L"plugins\\MuleRamp-assets\\ramp-warning.wav" :
-            L"plugins\\EnhancedTrucks-assets\\warning-v1\\ramp-warning.wav";
-        expected = integrated ? L"D:\\Truck Test\\plugins\\MuleRamp-assets\\ramp-warning.wav" :
-            L"D:\\Truck Test\\plugins\\EnhancedTrucks-assets\\warning-v1\\ramp-warning.wav";
+    {
+        const auto asset = L"plugins\\VehicleHauling-assets\\ramp-warning.wav";
+        expected = L"D:\\Truck Test\\plugins\\VehicleHauling-assets\\ramp-warning.wav";
         missing = true;
         load(asset);
         assert(!available && !module);

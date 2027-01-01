@@ -69,7 +69,7 @@ static unsigned forkContacts(const PalletPose &pallet, Entity forklift, Entity t
 
 static bool stowedAndParked(Entity truck) {
     return alive(truck) && carrierModel(model(truck)) && parked(truck) &&
-           !alive(VEHICLE::GET_DRIVER_OF_VEHICLE(truck)) && carrierAccess::deckState(truck).stowed;
+           !alive(VEHICLE::GET_DRIVER_OF_VEHICLE(truck)) && carrierAccess::stowed(truck);
 }
 
 static Entity landedDeck(const PalletPose &pallet) {

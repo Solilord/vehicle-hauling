@@ -1,10 +1,19 @@
 # Changelog
 
-## Unreleased
+## Vehicle Hauling 0.1.0 (unreleased)
 
-- Offer the steel ramp only on an empty flat bed or in an empty box body with an open rear. Trucks with a sliding bed use the bed controls. A car already on the deck can still be unloaded. Open bodies with high walls take no ramp.
+Based on Enhanced Trucks 0.9.67 by GrandBirdWatch, changed from 2027-01-01.
+
+- Offer the steel ramp only on an empty flat bed or in an empty box body with an open rear. Trucks with a sliding bed use the bed controls. Open bodies with high walls take no ramp.
+- Add a mod menu switch for the steel ramp on box bodies, on by default. Stowing a deployed ramp and getting a car out of a box stay possible with the switch off.
+- Bring out a ramp with U from inside a loose car in a box. The deck under it was measured from above the roof before.
 - Leave the MB2-10 bed with folding ramps (`d546a57a`) to its own ramps.
-- Tie cars down with four native straps on flat beds, in boxes and on beds with their own ramps. These bodies have no native load slot, so cars were left loose. The car keeps its own physics, so its suspension and doors go on working. Release from the driver's seat with D-pad right. A hint at the bottom right shows the button.
+- Tie cars down with four native straps on flat beds, in boxes and on beds with their own ramps. Release from the driver's seat with D-pad right. A hint at the bottom right shows the button.
+- Remove the vehicle delivery jobs with their dispatcher, map markers, payments and debug options.
+- Use an own plugin, INI, menu and sound path. Stay off while Enhanced Trucks is loaded.
+- Remove the installer, setup and release scripts of Enhanced Trucks.
+
+# Enhanced Trucks history
 
 ## 0.9.67
 

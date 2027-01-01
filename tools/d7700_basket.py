@@ -1,4 +1,4 @@
-"""Build the optional Enhanced Trucks D7700 basket override from local 1.0.2.1 resources.
+"""Build the optional D7700 basket override from local 1.0.2.1 resources.
 
 Pass the vicerpf extract directory and a separate empty build directory.
 Use vicerpf mod check and mod pack --loose on the resulting levels.rpf tree.

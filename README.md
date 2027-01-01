@@ -1,71 +1,50 @@
-<p align="center"><b>English</b>　/　<a href="README.zh-CN.md">简体中文</a></p>
+# Vehicle Hauling
 
-<p align="center">
-  <img src="docs/brand/enhanced-trucks.svg" width="100%" alt="Enhanced Trucks · GTA VI Story Mode"><br>
-  <a href="docs/images/carriers-at-sunset.jpg"><img src="docs/images/carriers-at-sunset.jpg" width="100%" alt="Two flatbeds beside a railway at sunset, both beds lowered and a van on the far ramp"></a>
-</p>
+Load, tie down and haul cars on the trucks of GTA VI story mode.
 
-<p align="center">
-  Use the rear levers to lower and raise the flatbed so you can load and transport cars.<br>
-  Operate the D7700 cherry picker from the basket with no one in the cab.
-</p>
+**Based on [Enhanced Trucks](https://github.com/GrandBirdWatch/enhanced-trucks) by GrandBirdWatch, changed from 2027-01-01.** This is a separate mod and not supported by GrandBirdWatch. Please report problems here, not there. What changed is in [CHANGELOG.md](CHANGELOG.md).
 
-<p align="center">
-  <a href="#install"><img src="docs/brand/install.svg" width="29%" alt="Get started"></a>
-  &nbsp;
-  <a href="#controls"><img src="docs/brand/controls.svg" width="29%" alt="How to play"></a>
-</p>
+Needs GTA VI 1.0.2.1 on 64-bit Windows with [VISE](https://github.com/letilav0/VISE/releases).
 
-<a name="install"></a>
+## Do not run it together with Enhanced Trucks
 
-## Download and install
+Both mods use the same parts of the game. If Enhanced Trucks is loaded, Vehicle Hauling stays off and writes a line to `vise.log`. Keep only one of the two in the `plugins` folder.
 
-You’ll need 64-bit Windows, GTA VI 1.0.2.1 and [VISE](https://github.com/letilav0/VISE/releases). The first install may need internet access.
+## Install
 
-1. **[Get the Windows player ZIP](https://github.com/GrandBirdWatch/enhanced-trucks/releases/latest)**. Under Assets, choose the file ending in `-Windows-x64.zip`.
-2. Right-click the ZIP and choose **Extract All**. Pick a folder outside the game and launcher folders. Keep it for [uninstalling](#uninstall).
-3. Double-click **Install.bat**. Select your launcher, check the folder and press **Y** to confirm. When you see **DONE**, you’re ready to play.
+Close the game, copy `VehicleHauling.asi` into the VISE `plugins` folder and remove `EnhancedTrucks.asi` from it. To uninstall, unload your truck, close the game and delete the file.
 
-**Updating?** Extract the new ZIP and double-click **Install.bat** inside.
+## Loading a car
 
-<details>
-<summary>Supported launchers</summary>
+| Body | How the car gets up | How it is held |
+| --- | --- | --- |
+| Sliding bed | Lower the bed at a rear lever | Native hitch |
+| Empty flat bed | Steel ramp at the rear lever or with <kbd>U</kbd> | Four straps |
+| Empty box, open rear | Steel ramp, can be turned off in the settings | Four straps |
+| MB2-10 bed with folding ramps | Its own ramps | Four straps |
+| Open body with high walls | No ramp | |
 
-Works with Tequila Native PC, LMB, VODKA and VODKA Continued with VISE.
+Park, drive the car on and stop. It is secured by itself. To unload, get into the car. Off the sliding bed, press D-pad right when the hint at the bottom right appears, then back down.
 
-</details>
+Trucks: '97 Benson and JoBuilt MB2-10 with any of these bodies. Mule, D7700, Yankee, Biff and Rubble with the sliding bed.
 
-<a name="controls"></a>
+The mod also keeps the forklift pallet handling and the D7700 cherry picker controls of Enhanced Trucks.
 
-## Loading and unloading a flatbed
+## Settings
 
-<a href="docs/images/car-on-ramp.jpg"><img src="docs/images/car-on-ramp.jpg" width="100%" alt="A dark green SUV on a tilted flatbed with the winch cable attached to its front bumper"></a>
+<kbd>F4</kbd> → Extensions & Custom Menus → Vehicle Hauling. Saved in `VehicleHauling.ini` next to the running game program.
 
-Use a **’97 Benson** or **MB2-10** with a carrier bed.
+| Menu | INI, section `[Modules]` | Default |
+| --- | --- | --- |
+| Enable mod | `Enabled` | 1 |
+| Steel ramp on box bodies | `BoxRamp` | 1 |
 
-1. **Lower the bed.** Park the truck, stand by either rear lever and hold the button shown on screen.
-2. **Load the car.** Drive onto the bed and stop in the center. Once the car is secure, raise the bed.
-3. **Unload.** Park and lower the bed. Get into the car, follow the unhook prompt and back down slowly.
+With the box ramp off, a deployed ramp can still be stowed and a car in the box still gets a ramp to leave.
 
-<a name="basket"></a>
+## Build
 
-## Cherry picker controls
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-<a href="docs/images/d7700-basket.jpg"><img src="docs/images/d7700-basket.jpg" width="100%" alt="The player stands inside the D7700 basket with the F prompt to enter articulated arm mode beside the hinge"></a>
+## License
 
-Park the **D7700** and leave the cab empty. Stand in the basket near the hinge and hold the button shown on screen.
-
-| Action | Default controls |
-| --- | --- |
-| Take control / exit | Hold / tap <kbd>△</kbd>, <kbd>Y</kbd> or <kbd>F</kbd> |
-| Raise or lower | Move the left stick up or down |
-| Move the upper arm only | Hold <kbd>□</kbd> or <kbd>X</kbd> and move the left stick up or down |
-| Rotate the base | Hold the handbrake and move the left stick left or right |
-
-**Mod settings**　<kbd>F4</kbd> → Extensions & Custom Menus → Enhanced Trucks
-
-<a name="uninstall"></a>
-
-## Uninstall
-
-Finish any deliveries, unload the truck, stow the ramp and leave the basket. Double-click **Uninstall.bat** in the extracted folder, select the launcher and enter **Y** to confirm. Wait for **DONE**. Your settings are kept.
+[GPL-3.0-only](LICENSE). Sources and notices are in [THIRD_PARTY.md](THIRD_PARTY.md).

@@ -1,4 +1,4 @@
-"""Generate only the sorted numeric slot lookup used by Enhanced Trucks on 1.0.2.1."""
+"""Generate only the sorted numeric slot lookup used by Vehicle Hauling on 1.0.2.1."""
 from pathlib import Path
 import hashlib
 import re

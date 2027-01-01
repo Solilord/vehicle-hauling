@@ -8,14 +8,6 @@
 #define NOMINMAX
 #include "../common/Vehicle.h"
 #include "../src/SteelSpawn.h"
-#if __has_include(<vise/game_ui.hpp>)
-#include <vise/game_ui.hpp>
-#endif
-#include "../transport/TransportOrder.h"
-#include "../transport/BuckMe.h"
-#include "../transport/TransportDialogue.h"
-#include "../transport/TransportSite.h"
-#include "../transport/TransportIcon.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -176,29 +168,13 @@ void reset() {
 #define removeVehiclePart fake::stripCargo
 #define logLine fake::notify
 #define memRead fake::readPose
-#include "../src/EnhancedTrucks.cpp"
-namespace transport::mission {
-static Entity testAssignment{};
-bool usesCarrier(Entity truck) { return testAssignment.valid() && truck == testAssignment; }
-}
+#include "../src/VehicleHauling.cpp"
 namespace mule {
 static VehicleState &fixture = trackVehicle(fake::truck);
 static DeckPreview &preview = fixture.deck;
 static Ramp &r = fixture.steel;
 static Cargo &load = fixture.cargo;
 }
-namespace mule::delivery {
-namespace native = vise::natives;
-using transport::Site;
-static bool finite(V pos) { return isfinite(pos.x) && isfinite(pos.y) && isfinite(pos.z); }
-static float distance(V a, V b) { return hypotf(a.x - b.x, a.y - b.y); }
-static bool dispatcherGround(V &) { return false; }
-#include "../transport/TransportMarker.inc"
-#include "../transport/TransportIndex.inc"
-#include "../transport/TransportDispatcher.inc"
-#include "../transport/TransportForecourt.inc"
-}
-
 namespace fake {
 bool rigidAllowed() { return mule::trackedModel(carModel) || bedId != mule::carrierPart(truckModel); }
 bool listedInteraction = false, listedTarget = false;
@@ -207,49 +183,9 @@ float fill = 0.f, nativeProgress = -1.f;
 int timings = 0, prompts = 0, closed = 0, grants = 0, labels = 0, blocked = 0, debounced = 0;
 Hash promptLanguage = 0x08659ed8;
 const char *promptText{};
-bool dispatcherResponding{};
-Ped dispatcherListener{};
-int mapAdds{}, mapMoves{}, mapId{};
-Hash mapLabel{}, mapStyle{}, mapSprite{};
-V mapPos{};
-bool mapOwner{}, mapReady{};
 uint64_t *invoke() {
     Entity h = arg<Entity>(0);
     switch (fn) {
-    case vise::natives::MAP::BLIP_ADD_FOR_COORDS:
-        assert(count == 3 && !mapId);
-        mapStyle = arg<Hash>(0);
-        ++mapAdds;
-        if (!mapReady)
-            return result(-1);
-        mapPos = arg<V>(1);
-        mapLabel = 0;
-        mapSprite = 0;
-        return result(mapId = mapAdds);
-    case vise::natives::MAP::SET_BLIP_SPRITE:
-        assert(count == 3 && arg<int>(0) == mapId && !args[2]);
-        mapSprite = arg<Hash>(1);
-        return out;
-    case vise::natives::MAP::_BLIP_SET_TEXT_BY_HASH:
-        assert(count == 2 && arg<int>(0) == mapId);
-        mapLabel = arg<Hash>(1);
-        return out;
-    case vise::natives::MAP::GET_BLIP_COORDS:
-        assert(count == 1);
-        return result(mapId && arg<int>(0) == mapId ? mapPos : V{});
-    case vise::natives::MAP::DOES_BLIP_EXIST:
-        assert(count == 1);
-        return result(mapOwner && arg<int>(0) == mapId);
-    case vise::natives::MAP::REMOVE_BLIP:
-        assert(count == 1);
-        if (mapOwner && *arg<int *>(0) == mapId)
-            *arg<int *>(0) = mapId = 0;
-        return out;
-    case vise::natives::MAP::SET_BLIP_COORDS:
-        assert(count == 3 && arg<int>(0) == mapId);
-        mapPos = arg<V>(1);
-        ++mapMoves;
-        return result(true);
     case 0xBADBA0A62170658Bull:
         return result(h == car && trackedCarAlarm);
     case 0x10F7701F2CDFDC59ull:
@@ -329,9 +265,6 @@ uint64_t *invoke() {
         assert(count == 2 && args[0] == 73);
         promptText = arg<const char *>(1);
         return out;
-    case vise::natives::PED::_GET_IS_PED_SAYING_HELLO_TO_PED:
-        assert(count == 4 && h == truck && arg<Ped>(2) == dispatcherListener);
-        return result(dispatcherResponding);
     case 0x80354D9FD1E3C19Full: {
         assert(count == 11 && args[0] == 0x86466347 && !args[1] && !args[2] && arg<Entity>(3) == truck);
         V p = arg<V>(5);
@@ -809,668 +742,40 @@ static void testDock() {
     spawns = deletes = 0;
     puts("PASS driver Dock append, stock controls, title, duplicate, motion, occupied bed and stow");
 }
-static void testBuckMe() {
-    using namespace transport::bank;
-    Payment tx{};
-    int calls = 0;
-    int64_t balance = 570;
-    auto read = [&](bool refresh) {
-        assert(refresh == (tx.state == State::Submitted));
-        return balance;
-    };
-    auto book = [&](int amount) {
-        ++calls;
-        return Booking{State::Submitted, amount};
-    };
-    assert(!tx.start(0, false) && !tx.start(-1, false));
-    assert(tx.start(testAmount, true) && tx.tick(0.f, read, book));
-    assert(!tx.start(testAmount, true) && !tx.tick(1.f, read, book) && calls == 1);
-    balance += 100;
-    assert(tx.tick(1.f, read, book) && tx.state == State::Confirmed && tx.after == 670);
-    assert(!tx.tick(1.f, read, book) && calls == 1);
-    puts("PASS BuckMe test deposit +100, double click and delayed balance confirmation");
-
-    transport::Order job;
-    job.begin();
-    job.initial = {1.f, 1.f, true};
-    job.lowest = {.95f, 1.f, true};
-    job.settle();
-    assert(job.due == 965 && tx.start(job.due, false));
-    balance = -1;
-    assert(!tx.tick(1.f, read, book) && calls == 1);
-    balance = 0;
-    assert(!tx.tick(1.f, read, [](int) { return Booking{State::Waiting}; }));
-    assert(tx.tick(1.f, read, book) && tx.submitted == 965 && calls == 2);
-    balance = 965;
-    assert(tx.tick(1.f, read, book) && tx.state == State::Confirmed && !tx.test);
-    puts("PASS BuckMe delivery pays 965 after 35 damage, retries only before booking");
-
-    assert(tx.start(1000, false));
-    assert(tx.tick(0.f, read, [](int) { return Booking{State::Submitted, 45}; }));
-    balance += 45;
-    assert(tx.tick(1.f, read, book) && tx.state == State::Confirmed && tx.due - tx.submitted == 955);
-    for (auto st : {State::Full, State::Refused, State::Unavailable, State::Unverified}) {
-        assert(tx.start(1000, false));
-        assert(tx.tick(1.f, read, [=](int) { return Booking{st}; }) && tx.state == st && !tx.busy());
-    }
-    assert(tx.start(1000, false) && tx.tick(0.f, read, book));
-    balance += 999;
-    assert(tx.tick(9.f, read, book) && tx.state == State::Unverified);
-    assert(!tx.tick(9.f, read, book) && calls == 3);
-    puts("PASS BuckMe partial credit, full account, refusal, timeout and no duplicate booking");
-}
-
-static void testTransportOrders() {
-    using transport::Footprint;
-    using transport::Health;
-    using transport::Observation;
-    using transport::Order;
-    using transport::Phase;
-    Footprint standard{-1.2f, 1.2f, -4.0f, 3.0f};
-    Footprint large{-1.6f, 1.6f, -5.7f, 4.5f};
-    const Footprint behind{-1.f, 1.f, -9.5f, -5.f};
-    assert(behind.clears(standard, .25f) && !behind.clears(large, .25f));
-    standard.include(-1.4f, -7.9f);
-    standard.include(1.4f, -7.9f);
-    assert(!behind.clears(standard, .25f));
-    const Footprint clearBehind{-1.f, 1.f, -12.8f, -8.2f};
-    assert(clearBehind.clears(standard, .25f));
-    puts("PASS transport clearance follows carrier and deployed ramp dimensions");
-
-    Order order;
-    Observation view{};
-    view.truckPresent = view.atPickup = true;
-    assert(order.begin() && !order.begin());
-    order.update(view, .25f);
-    assert(order.phase == Phase::Pickup);
-
-    view.cargoPresent = true;
-    view.health = {.9f, .8f, true};
-    order.update(view, .25f);
-    assert(order.phase == Phase::Loading);
-    view.stowed = true;
-    order.update(view, .25f);
-    assert(order.phase == Phase::Loading);
-    view.linked = true;
-    view.stowed = false;
-    order.update(view, .25f);
-    assert(order.phase == Phase::Loading);
-    view.stowed = true;
-    order.update(view, .25f);
-    assert(order.phase == Phase::Hauling);
-
-    view.atPickup = view.linked = false;
-    view.health = {.8f, .6f, true};
-    order.update(view, .25f);
-    assert(order.phase == Phase::Reload);
-    view.linked = true;
-    view.health = {1.f, 1.f, true}; // Repairs preserve the incidental damage.
-    order.update(view, .25f);
-    assert(order.phase == Phase::Hauling);
-    view.atDrop = true;
-    order.update(view, .75f);
-    assert(order.phase == Phase::Hauling);
-    order.update(view, .25f);
-    assert(order.phase == Phase::Unloading);
-
-    view.linked = false;
-    order.update(view, .25f);
-    assert(order.phase == Phase::Reload && !order.due);
-    view.linked = true;
-    order.update(view, .25f);
-    order.update(view, 1.f);
-    assert(order.phase == Phase::Unloading);
-    view.linked = view.stowed = false;
-    view.lowered = view.inDeliveryBay = view.playerDrivingCargo = true;
-    order.update(view, 1.f);
-    assert(order.phase == Phase::Unloading && order.released && !order.due);
-
-    view.offDeck = true;
-    view.health = Health{};
-    order.update(view, 1.f);
-    assert(order.phase == Phase::Unloading && !order.due);
-    view.health = {.75f, .8f, true}; // New body damage on the way down the ramp.
-    order.update(view, 1.f);
-    assert(order.phase == Phase::Delivered && order.deduction == 165 && order.due == 835);
-    order.update(view, 2.f);
-    assert(order.due == 835 && order.id == 1);
-
-    assert(order.begin() && order.id == 2 && !order.due);
-    view.atPickup = true;
-    view.health = {.6f, .7f, true}; // Worn at pickup, delivered in the same condition.
-    order.update(view, .25f);
-    view.linked = view.stowed = true;
-    order.update(view, .25f);
-    order.update(view, 1.f);
-    view.linked = view.stowed = false;
-    order.update(view, 1.f);
-    assert(order.phase == Phase::Delivered && order.due == 1000);
-
-    assert(order.begin());
-    order.update(view, .25f);
-    view.cargoPresent = false;
-    order.update(view, 3.f);
-    assert(order.phase == Phase::Loading);
-    view.cargoPresent = true;
-    order.update(view, .25f);
-    view.cargoPresent = false;
-    order.update(view, 3.f);
-    assert(order.phase == Phase::Loading);
-    order.update(view, 1.f);
-    assert(order.phase == Phase::Failed && !order.due);
-
-    assert(order.begin());
-    view.cargoPresent = view.cargoDestroyed = true;
-    order.update(view, .25f);
-    assert(order.phase == Phase::Failed && !order.due);
-    assert(order.begin());
-    order.cancel();
-    order.update(view, 1.f);
-    assert(order.phase == Phase::Cancelled && !order.due);
-    puts("PASS transport pickup, secured loading, detachment recovery, guarded unload, damage payout, retry and cancellation");
-}
-
-struct ActivityFixture {
-    using Ptr = uintptr_t;
-    using Row = mule::delivery::activityIndex::Row;
-    alignas(8) unsigned char mem[0xA000]{};
-    Ptr next{0xb00};
-    unsigned refreshes{};
-    bool refuse{}, refuseRow{};
-    template<class T> bool read(Ptr a, T &value) {
-        assert(a + sizeof value <= sizeof mem);
-        memcpy(&value, mem + a, sizeof value);
-        return true;
-    }
-    bool write(Ptr a, const void *data, size_t size) {
-        assert(a + size <= sizeof mem);
-        memcpy(mem + a, data, size);
-        return true;
-    }
-    Ptr ptr(Ptr a) { Ptr val; read(a, val); return val; }
-    unsigned word(Ptr a) { unsigned val; read(a, val); return val; }
-    Hash kind(Ptr a) { return word(ptr(a) + 24); }
-    unsigned owner{7};
-    mule::delivery::activityIndex::Lookup stage{};
-    Ptr source() {
-        return mule::delivery::activityIndex::resolve(*this, 0x2000, 0x3000, owner, 0x400, stage);
-    }
-    template<class T> void put(Ptr a, T val) { write(a, &val, sizeof val); }
-    Ptr row(unsigned i) { return ptr(ptr(0x8200 + 56 + 24 * i) + 8); }
-    Ptr makeRow(Ptr type) {
-        if (refuse || (refuseRow && type == 0x800)) return 0;
-        auto r = next; next += sizeof(Row); put(r, type); return r;
-    }
-    unsigned failOnce{};
-    bool install(Ptr a, Ptr val) {
-        if (a == failOnce) { failOnce = 0; return false; }
-        put(a, val); return true;
-    }
-    unsigned total{21};
-    int focus{3};
-    void render(unsigned first = 0) {
-        assert(total == word(0x7118) && total == word(0x7218));
-        ++refreshes;
-        put(0x514, 18u); put(0x518, Ptr(0x9800)); put(0x534, focus);
-        put(0x308, Ptr(0x9600)); put(0x310, 18u); put(0x9608, 18u);
-        for (unsigned i = 0; i < 18; ++i) {
-            const auto j = i + first;
-            assert(j < total && word(0x8028 + 4 * j) == j && word(0x8128 + 4 * j) == j);
-            const auto obj = row(j);
-            put(0x9628 + 8 * i, obj);
-            put(0x9820 + 0x30 * i, word(obj + 12));
-        }
-    }
-    mule::delivery::activityIndex::Change refresh(int wanted) {
-        using namespace mule::delivery::activityIndex;
-        Snapshot s;
-        if (!inspect(*this, wanted, s) || s.count != total) return Change::None;
-        auto result = sync(*this, wanted, s, total, focus);
-        if (result == Change::Added || result == Change::Removed) render();
-        return result;
-    }
-    explicit ActivityFixture(unsigned rowCount = 21) : total(rowCount) {
-        // Registered UI source in group 0, slot 1. The adjacent deleted
-        // binding retains the same key and must never be dereferenced.
-        put(0x2000, 2u); put(0x2008, Ptr(0x2100));
-        put(0x2100, 0x808053feu); put(0x2110, 0x2E7CBED6u);
-        put(0x2128, 0x2E7CBED6u); put(0x2130, Ptr(0x2400));
-        put(0x28c0, 0xb0003c52u); put(0x28c4, 7u); put(0x28c8, 0x057EC478u);
-        put(0x4610, Ptr(0x4800)); put(0x4618, 1024u); put(0x461c, 8u);
-        put(0x4800 + 965 * 8, Ptr(0x0100000000000100ull));
-        put(0x228, Ptr(0x250)); put(0x278, Ptr(0x100));
-        put(0x100, Ptr(0x600)); put(0x618, 0x057EC478u);
-        put(0x118, 0x573A3700u); put(0x128, Ptr(0x200));
-        put(0x200, Ptr(0x620)); put(0x638, 0x06B581ACu);
-        put(0x208, Ptr(0x400)); put(0x210, Ptr(0x300));
-        put(0x300, Ptr(0x640)); put(0x658, 0x937D990Fu);
-        put(0x400, Ptr(0x660)); put(0x678, 0x4EAF4AFEu);
-        put(0x514, 3u); put(0x520, 0x2E7CBED6u); put(0x534, 2u);
-        put(0x718, 0xE4BF15E8u); put(0x818, 0x3529322Bu); put(0x870, 40u);
-        put(0x918, 0x92918902u); put(0xA18, 0xF22A9866u);
-        put(0x110, Ptr(0x7000)); put(0x218, Ptr(0x7000));
-        put(0x7000, Ptr(0x7400)); put(0x7418, 0xE8802125u);
-        put(0x7030, Ptr(0x7300)); put(0x7300, Ptr(0x7800)); put(0x7818, 0xCED72472u);
-        put(0x7020, Ptr(0x7100)); put(0x7028, Ptr(0x7200));
-        put(0x7100, Ptr(0x7500)); put(0x7518, 0xCC69351Eu);
-        put(0x7200, Ptr(0x7600)); put(0x7618, 0x3B920CF0u);
-        put(0x7108, Ptr(0x8000)); put(0x7114, total); put(0x7118, total);
-        put(0x7208, Ptr(0x8100)); put(0x7210, Ptr(0x8200)); put(0x7218, total);
-        put(0x7220, ~0u); put(0x7718, 0x3300F2B0u); put(0x7770, 16u);
-        for (unsigned a : {0x8000u, 0x8100u, 0x8200u}) {
-            put(a, Ptr(0x700)); put(a + 8, a == 0x8000 ? 32u : 37u);
-            put(a + 16, Ptr(a == 0x8200 ? 24 : 4));
-        }
-        for (unsigned i = 0; i < 37; ++i) put(0x8128 + 4 * i, ~0u);
-        for (unsigned i = 0; i < total; ++i) {
-            const bool heading = i == 2 || i == 7 || i == 10 || i == 12 || i == 14 || i == 16 || i == 19;
-            const auto r = makeRow(i == 0 || i == 17 ? 0x800 : heading ? 0x900 : 0xA00);
-            const auto wrapper = makeRow(0x7700);
-            const unsigned layout = i == 0 || i == 17 ? 0xF88D8992u : heading ? 0x7A5C560Du : 0x994B3E98u;
-            put(wrapper + 8, r); put(wrapper + 16, layout); put(r + 12, layout);
-            put(0x8028 + 4 * i, i); put(0x8128 + 4 * i, i);
-            put(0x8228 + 24 * i, mule::delivery::activityIndex::Entry{i, ~0u, i, 0, wrapper});
-        }
-        put(0x514, 18u);
-    }
-};
-
-static void testTransportActivities() {
-    using namespace mule::delivery::activityIndex;
-    {
-        ActivityFixture race;
-        race.put(0x7310, 1u);
-        race.put(0x7308, uintptr_t(0x7900));
-        race.put(0x7928, 0x35A03F08u); // Animal Crackers group key.
-        unsigned calls{};
-        for (unsigned n : {2u, 4u, 5u, 17u, 21u}) {
-            const auto sub = refresh(race, 306698, n, 0, [&](unsigned rows, int focus) {
-                assert(rows == n && focus == 0); ++calls;
-            }, [](uintptr_t) { assert(false); });
-            assert(!strcmp(sub.status, "nested list skipped") && sub.total == n);
-        }
-        assert(calls == 5 && !race.refreshes && race.word(0x7218) == 21);
-        race.put(0x7310, 0u);
-        race.put(0x918, 0x30E31F2Du);
-        assert(race.refresh(306698) == Change::None && !race.refreshes);
-        puts("PASS VT excludes race groups, nested headings and same-title submenus regardless of length");
-    }
-    for (bool complete : {false, true}) {
-        ActivityFixture live(22);
-        const auto last = live.row(21);
-        live.put(0x138, 15u);
-        unsigned calls{};
-        auto reset = [&](unsigned n, int selection) {
-            ++calls;
-            live.focus = selection;
-            live.put(0x538, n);
-            if (calls <= 2) {
-                assert(n == 22 && selection == (calls == 1 ? 1 : -3));
-                live.total = (calls == 2 && complete) ? 22 : 18;
-                live.put(0x7114, live.total); live.put(0x7118, live.total); live.put(0x7218, live.total);
-            } else {
-                assert(selection == 1 && n == (complete ? 23u : 22u));
-                if (complete) live.total = n;
-            }
-            live.render(selection == -3 ? live.total - 18 : 0);
-        };
-        auto result = refresh(live, 306698, 22, 1, reset, [](uintptr_t addr) { assert(addr == 0x138); });
-        assert(calls == 3 && live.focus == 1 && live.word(0x514) == 18);
-        if (complete) {
-            assert(result.slot == 2 && result.layout == markerTemplate && result.total == 23);
-            assert(live.row(22) == last && live.word(0x138) == 16);
-        } else {
-            assert(!result.layout && live.row(21) == last && live.word(0x138) == 15);
-        }
-    }
-    puts("PASS VT loads the native tail after 18 rows and restores focus on success or incomplete fill");
-    {
-        ActivityFixture live;
-        // 0.9.34 saw total=21->0, window=18. The model becomes readable
-        // during the original call, so exercise the production callback order.
-        live.put(0x7118, 0u);
-        live.put(0x7218, 0u);
-        live.put(0x514, 0u);
-        live.put(0x138, 14u);
-        unsigned notifications{};
-        auto notify = [&](uintptr_t field) { assert(field == 0x138); ++notifications; };
-        auto reset = [&](unsigned n, int selection) {
-            if (!live.refreshes) {
-                assert(n == 21 && selection == 3 && !live.word(0x7218));
-                live.put(0x7118, 21u);
-                live.put(0x7218, 21u);
-            }
-            live.total = n;
-            live.focus = selection;
-            live.render();
-        };
-        const auto added = refresh(live, 291595, 21, 3, reset, notify);
-        assert(added.loaded == 21 && added.total == 22 && added.slot == 2);
-        assert(added.layout == markerTemplate && !strcmp(added.status, "VT bound"));
-        assert(live.focus == 4 && live.refreshes == 2 && live.word(0x514) == 18);
-        assert(live.word(0x138) == 15 && notifications == 1);
-        const auto same = refresh(live, 291595, 22, -2, reset, notify);
-        assert(same.layout == markerTemplate && live.refreshes == 3 && live.focus == -2);
-        const auto gone = refresh(live, 0, 22, 4, reset, notify);
-        assert(gone.total == 21 && live.focus == 3 && live.refreshes == 5);
-        assert(live.word(0x138) == 14 && notifications == 2);
-        live.put(0x118, 0u);
-        assert(!refresh(live, 291595, 21, 3, reset, notify).status && live.refreshes == 6);
-        assert(live.total == 21 && notifications == 2);
-        puts("PASS Activities reset fills empty model before VT insert, rebind, repeat, removal and tab change");
-    }
-    {
-        ActivityFixture blank;
-        unsigned calls{};
-        auto unchanged = refresh(blank, 291595, 21, -1, [&](unsigned n, int f) {
-            assert(n == 21 && f == -1);
-            ++calls;
-            blank.put(0x7218, 0u);
-        }, [](uintptr_t) { assert(false); });
-        assert(!strcmp(unchanged.status, "layout mismatch after fill") && calls == 1);
-        assert(!unchanged.loaded && !unchanged.layout && blank.word(0x7118) == 21);
-        puts("PASS Activities still-empty model after reset stays untouched");
-    }
-    ActivityFixture vm;
-    assert(vm.source() == 0x100 && vm.stage == Lookup::Linked);
-    vm.owner = 8;
-    assert(vm.refresh(12) == Change::None && vm.stage == Lookup::Owner);
-    vm.owner = 7;
-    vm.put(0x4618, 16u);
-    assert(vm.refresh(12) == Change::None && vm.stage == Lookup::Handle);
-    vm.put(0x4618, 1024u);
-    vm.put(0x278, uintptr_t(0));
-    assert(vm.refresh(12) == Change::None && vm.stage == Lookup::Source);
-    vm.put(0x278, uintptr_t(0x100));
-    vm.put(0x2100, 0x808080feu);
-    assert(vm.refresh(12) == Change::None && vm.stage == Lookup::Binding);
-    vm.put(0x2100, 0x808053feu);
-    assert(!vm.refreshes);
-    puts("PASS Activities live registry, script owner, tagged handle, stale binding and strip identity");
-    uintptr_t original[21]{};
-    for (unsigned i = 0; i < 21; ++i) original[i] = vm.row(i);
-    vm.put(0x118, 0u);
-    assert(vm.refresh(12) == Change::None && !vm.refreshes);
-    vm.put(0x118, activities);
-    vm.refuse = true;
-    assert(vm.refresh(12) == Change::Failed && !vm.refreshes);
-    vm.refuse = false;
-    vm.refuseRow = true;
-    assert(vm.refresh(12) == Change::Failed && !vm.ptr(0x8238 + 21 * 24));
-    vm.refuseRow = false;
-    vm.failOnce = 0x8238 + 9 * 24;
-    assert(vm.refresh(12) == Change::Failed && vm.total == 21);
-    for (unsigned i = 0; i < 21; ++i) assert(vm.row(i) == original[i]);
-    vm.put(0x8128 + 21 * 4, 7u);
-    assert(vm.refresh(12) == Change::Failed && !vm.refreshes);
-    vm.put(0x8128 + 21 * 4, ~0u);
-    assert(vm.refresh(12) == Change::Added && vm.total == 22 && vm.focus == 4);
-    assert(vm.word(vm.row(2) + 32) == 12 && vm.word(vm.row(2) + 36) == 12);
-    Snapshot shown;
-    assert(inspect(vm, 12, shown) && shown.headings == 7 && shown.slot == 2);
-    assert(descriptor(vm, shown, 12) == markerTemplate);
-    assert(vm.refresh(12) == Change::None && vm.refreshes == 1);
-    vm.render(4);
-    assert(!descriptor(vm, shown, 12) && vm.ptr(0x9628 + 17 * 8) == original[20]);
-    vm.render(1);
-    assert(descriptor(vm, shown, 12) == markerTemplate);
-    for (unsigned i = 0; i < 21; ++i) assert(vm.row(i + (i >= 2)) == original[i]);
-    puts("PASS Activities 21 total, 18 visible, 7 headings, VT before races and original tail after scrolling");
-    vm.focus = -2;
-    assert(vm.refresh(45) == Change::Added && vm.focus == -2 && vm.total == 22);
-    assert(inspect(vm, 45, shown) && descriptor(vm, shown, 45) == markerTemplate);
-    assert(!descriptor(vm, shown, 12));
-    vm.focus = 4;
-    assert(vm.refresh(0) == Change::Removed && vm.total == 21 && vm.focus == 3);
-    for (unsigned i = 0; i < 21; ++i) assert(vm.row(i) == original[i]);
-    vm.put(original[0] + 32, 45u);
-    assert(vm.refresh(45) == Change::None && vm.refresh(0) == Change::None);
-    puts("PASS stock Activities list insertion, focus, deduplication, reload, rollback and removal");
-}
-
-static void testTransportDialogue() {
-    const auto oldLocale = uiText::current();
-    uiText::selected = uiText::Locale::ZhCn;
-    transport::Dialogue talk;
-    unsigned calls = 0;
-    auto say = [&](const char *line, int ms) {
-        assert(ms >= 2000 && strlen(line) < 192);
-        if (!calls)
-            assert(strstr(line, u8"门口的车") && strstr(line, u8"泥地俱乐部汽修场"));
-        if (calls == 1)
-            assert(strstr(line, u8"你："));
-        if (calls == 2)
-            assert(strstr(line, "$1000") && strstr(line, u8"车损"));
-        return ++calls;
-    };
-    assert(!talk.tick(.1f, false, say));
-    talk.start(nullptr, mule::delivery::deliveryShop(0).displayName());
-    assert(talk.tick(1.f, true, say) && !calls);
-    assert(talk.tick(.1f, false, say) && calls == 1);
-    assert(talk.tick(4.f, false, say) && calls == 1);
-    assert(talk.tick(.5f, false, say) && calls == 2);
-    assert(talk.tick(2.5f, false, say) && calls == 3);
-    assert(!talk.tick(5.f, false, say) && !talk.handle && calls == 3);
-    for (unsigned i = 0; i < unsigned(uiText::Locale::Count); ++i) {
-        uiText::selected = uiText::Locale(i);
-        talk.start(nullptr, mule::delivery::deliveryShop(0).displayName());
-        assert(talk.lines[0][0] && talk.lines[1][0] && strstr(talk.lines[2], "1000"));
-        assert(!strchr(talk.lines[0], '%') && !strchr(talk.lines[2], '%'));
+static void testLocales() {
+    for (unsigned i = 0; i < unsigned(uiText::Locale::Count); ++i)
         assert(uiText::resolve(uiText::code(uiText::languages[i].region, false)) == uiText::Locale(i));
-    }
-    uiText::selected = oldLocale;
-    puts("PASS game locale hashes and dispatch formatting in all 13 languages");
-    puts("PASS Chinese dispatch dialogue waits for greeting and presents route, fare and damage terms once");
+    puts("PASS game locale hashes in all 13 languages");
 }
 
-static void testTransportMarker() {
-    using namespace mule::delivery;
-    TransportMarker marker;
-    const V site{-2681.1f, 4032.7f, 25.1f};
-    MapRecord previous{};
-    previous.pos = site;
-    previous.self = 0x20000;
-    previous.id = 277765;
-    previous.slot = 1085;
-    previous.refs = 1;
-    previous.style = objectiveStyle;
-    previous.label = 0x9BA1AEFE;
-    previous.sprite = 0xDDFBA6AB;
-    assert(previous.matches(0x20000, 1085, site));
-    previous.pos.x -= .03f;
-    assert(!previous.matches(0x20000, 1085, site));
-    previous.pos = site;
-    previous.style = 0x493FE1FE; // Stock Wyatt Motors.
-    previous.sprite = 0x79B23F08;
-    assert(!previous.matches(0x20000, 1085, site));
-    previous.style = 0x4D53544C;
-    previous.sprite = 0x4D535052;
-    previous.label = dispatchTitle;
-    assert(previous.matches(0x20000, 1085, site));
-    previous.pending = 1;
-    assert(!previous.matches(0x20000, 1085, site));
-    auto dispatch = [&](uint64_t now) { marker.update(Input::Dispatch, site, 0x9BA1AEFEu, now); };
-    dispatch(0);
-    mapReady = true;
-    dispatch(100);
-    assert(mapAdds == 1 && !marker.id);
-    dispatch(2500);
-    assert(mapId == 2 && mapLabel == 0x9BA1AEFEu && mapPos.x == site.x && mapPos.y == site.y);
-    assert(mapStyle == 0x3010C163 && mapSprite == labelHash("BLIP_MISSION_UNKNOWN", true));
-    assert(strstr(lastMessage, "dispatch marker id=2"));
-    dispatch(5000); // Another script sees the coords even though it does not own the marker.
-    assert(mapAdds == 2);
-    mapId = 0; // Save load cleared the world.
-    dispatch(7500);
-    assert(mapId == 3 && mapLabel == 0x9BA1AEFEu);
-    marker.update(Input::Cargo, site, 0, 7600);
-    assert(mapId == 3 && marker.target == Input::Dispatch);
-    mapOwner = true;
-    marker.update(Input::Cargo, site, 0, 7700);
-    assert(mapId == 4 && !mapLabel);
-    assert(mapStyle == 0x1857A152 && !mapSprite);
-    marker.update(Input::Cargo, {site.x + .1f, site.y, site.z}, 0, 7800);
-    assert(!mapMoves);
-    marker.update(Input::Cargo, {site.x + 1.f, site.y, site.z}, 0, 7900);
-    assert(mapMoves == 1 && mapPos.x == site.x + 1.f && mapAdds == 4);
-    marker.update(Input::None, {}, 0, 8000);
-    assert(!mapId && !marker.id);
-#ifdef VISE_GAMEUI_API_VERSION
-    static int styles, sprites, titles;
-    auto &api = marker.offer.api;
-    api.version = VISE_GAMEUI_API_VERSION;
-    api.size = sizeof api;
-    api.text_set = [](void *, Hash key, const char *title) {
-        assert(key == labelHash("muleramp_transport_dispatch", true) && !strcmp(title, uiText::get(uiText::Id::Offer)));
-        ++titles;
-        return VISE_OK;
-    };
-    api.text_clear = [](void *, Hash key) {
-        assert(!mapId && key == dispatchTitle);
-        --titles;
-        return VISE_OK;
-    };
-    api.map_sprite_add = [](void *, const vise_gameui_map_sprite_v1 *img, Hash *out) {
-        assert(img->width == 128 && img->height == 128 && img->shape == VISE_GAMEUI_MAP_SPRITE_FRAME_NONE);
-        assert(img->rgba && !img->rgba[3] && img->rgba[(70 * 128 + 95) * 4 + 3] == 255);
-        ++sprites;
-        *out = 0x4D535052;
-        return VISE_OK;
-    };
-    api.map_style_add = [](void *, const vise_gameui_map_style_v1 *look, Hash *out) {
-        assert(look->parent_style == 0x3010C163 && look->sprite == 0x4D535052 && !look->category);
-        assert(look->flags == VISE_GAMEUI_MAP_STYLE_SCALE && look->scale == 1.2f);
-        ++styles;
-        *out = 0x12345678;
-        return VISE_OK;
-    };
-    api.map_style_remove = [](void *, Hash style) {
-        assert(!mapId && style == 0x12345678);
-        --styles;
-        return VISE_OK;
-    };
-    api.map_sprite_remove = [](void *, Hash sprite) {
-        assert(!styles && sprite == 0x4D535052);
-        --sprites;
-        return VISE_OK;
-    };
-    dispatch(8100);
-    assert(mapStyle == 0x12345678 && !mapSprite && mapLabel == dispatchTitle);
-    mapId = 0;
-    dispatch(11000);
-    assert(mapStyle == 0x12345678 && mapLabel == dispatchTitle && styles == 1 && sprites == 1 && titles == 1);
-    marker.update(Input::Pickup, site, 42, 11100);
-    assert(mapStyle == objectiveStyle && mapLabel == 42 && !styles && !sprites && !titles);
-    marker.update(Input::None, {}, 0, 11200);
-    puts("PASS VT activity icon, title, reload, release and objective transition");
-#endif
-    puts("PASS transport map creation, retry, save reload, cross-script removal and moving cargo");
+static void testConflict() {
+    using mule::conflict::isOriginal;
+    for (auto path : {L"C:\\vise\\plugins\\EnhancedTrucks.asi", L"C:\\vise\\plugins\\.vise-hot\\enhancedtrucks.3.4711.asi",
+                      L"C:\\vise\\plugins\\MuleRamp.asi"})
+        assert(isOriginal(path, false, false));
+    assert(isOriginal(L"C:\\vise\\plugins\\renamed.asi", true, false));
+    assert(!isOriginal(L"C:\\vise\\plugins\\.vise-hot\\VehicleHauling.3.4711.asi", true, true));
+    assert(!isOriginal(L"C:\\EnhancedTrucks.old\\plugins\\atm-mod.asi", false, false));
+    assert(!mule::conflict::originalLoaded());
+    puts("PASS Enhanced Trucks is recognized by file, shadow copy or export, own generations are not");
 }
 
-static void testForecourt() {
-    using namespace mule::delivery;
-    const Vector3 entry{10, 20, 30};
-    assert(nearEntrance({25, 20, 30}, entry, false));
-    assert(!nearEntrance({26, 20, 30}, entry, false));
-    assert(nearEntrance({32, 20, 30}, entry, true));
-    assert(!nearEntrance({33, 20, 30}, entry, true));
-    assert(!nearEntrance({10, 20, 35}, entry, true));
-    assert(inConversationRange({13, 24, 30}, entry));
-    assert(!inConversationRange({13, 24.1f, 30}, entry));
-    assert(!inConversationRange({10, 20, 33}, entry));
-    puts("PASS VT short activation, exit margin, conversation and floor separation");
-    CargoRequest request;
-    request.submit(true);
-    assert(request.finish(false, true) == CargoRequest::Result::Display);
-    request.accept();
-    assert(!request.pending()); // The parked car is reused.
-    request.submit(true);
-    request.accept(); // Greet before VISE returns the parked car.
-    assert(request.pending() && request.finish(true, true) == CargoRequest::Result::Load);
-    request.submit(true);
-    request.accept();
-    assert(request.previousOrder() && request.finish(false, true) == CargoRequest::Result::Release);
-    request.submit(true);
-    assert(request.finish(false, false) == CargoRequest::Result::Release);
-    request.submit(false);
-    assert(request.finish(true, false) == CargoRequest::Result::Load);
-    puts("PASS parked cargo, pending greeting, cancellation, leaving and debug pickup");
-    assert(deliveryShop(0).label == 0xDEDE6F51u && deliveryShop(1).label == 0x22818A74u &&
-           deliveryShop(2).label == 0x4AF2946Eu && &deliveryShop(3) == &deliveryShop(0));
-    const auto door = dispatcherEntrance.pos;
-    Vector3 npc{};
-    int checks = 0;
-    assert(!findDispatcherSpot(dispatcherEntrance, npc, [&](Vector3 p) {
-        assert(distance(p, door) < 2.f);
-        ++checks;
-        return false;
-    }));
-    assert(checks == 4);
-    assert(findDispatcherSpot(dispatcherEntrance, npc, [](Vector3 &) { return true; }));
-    assert(distance(door, npc) == 0.f);
-    const Vector3 lo{-1.f,-2.4f,-.4f}, hi{1.f,2.4f,1.f};
-    Site bay{};
-    int centers = 0, corners = 0;
-    assert(findCargoSpace(bay, lo, hi, [&](Vector3 p, float radius) {
-        if (radius > 1.f) {
-            assert(distance(p, npc) < 9.f && distance(p, npc) > 4.f);
-            ++centers;
-            return true;
-        }
-        return ++corners != 4; // Last corner of the first bay extends onto the road.
-    }));
-    assert(centers == 2 && corners == 8 && bay.heading == dispatcherEntrance.heading);
-    assert(!findCargoSpace(bay, lo, hi, [](Vector3 &, float) { return false; }));
-    assert(!findCargoSpace(bay, lo, hi, [](Vector3 &p, float r) {
-        if (r < 1.f) p.z += 1.f;
-        return true;
-    }));
-    puts("PASS Wyatt door, parked car footprint, blocked bays and public shop rotation");
-}
-
-static void testDispatcherInteraction() {
-    start();
-    mule::delivery::Dispatcher contact;
-    assert(!contact.listen(ped, true));
-    contact.ped = truck; // Fixture handle for the dispatcher.
-    dispatcherListener = ped;
-    for (Entity seat : {secondTruck, Entity{}}) {
-        driver = seat;
-        dispatcherResponding = false;
-        assert(!contact.listen(ped, true));
-        dispatcherResponding = true;
-        assert(contact.listen(ped, true));
-        assert(!contact.listen(ped, true));
-    }
-
-    dispatcherResponding = false;
-    assert(!contact.listen(ped, false));
-    dispatcherResponding = true;
-    assert(!contact.listen(ped, false)); // Greet during an active job.
-    assert(!contact.listen(ped, true));
-    dispatcherListener = car;
-    assert(!contact.listen(car, true)); // Existing response after a character change.
-    contact.resetDialogue();
-    assert(!contact.listen(car, true)); // Or after leaving gameplay while a greeting plays.
-    dispatcherResponding = false;
-    assert(!contact.listen(car, true));
-    dispatcherResponding = true;
-    assert(contact.listen(car, true));
-    assert(!contact.recoveryDue(false, false, 10.f));
-    assert(!contact.recoveryDue(true, false, 4.f));
-    assert(!contact.listen(car, true));
-    assert(!contact.recoveryDue(true, true, 2.f));
-    assert(!contact.recoveryDue(true, false, 4.f));
-    assert(contact.recoveryDue(true, false, 1.f));
-    assert(!contact.listen(car, true)); // Ongoing response before recovery cannot accept.
-    dispatcherResponding = false;
-    assert(!contact.listen(car, true));
-    dispatcherResponding = true;
-    assert(contact.listen(car, true));
-    puts("PASS dispatcher waits five safe seconds after the last threat and requires a fresh greeting");
-    assert(!prompts && !grants && !closed);
-    dispatcherResponding = false;
-    puts("PASS transport accepts a fresh native greeting on foot or seated without registering a prompt");
+static void testSettings() {
+    namespace settings = mule::settings;
+    wchar_t dir[MAX_PATH]{}, file[MAX_PATH]{};
+    assert(GetFullPathNameW(L"build", MAX_PATH, dir, nullptr) < MAX_PATH && GetTempFileNameW(dir, L"ect", 0, file));
+    settings::loadFrom(file);
+    assert(settings::master && settings::boxRamp);
+    settings::boxRamp = false;
+    assert(settings::saveTo(file));
+    settings::boxRamp = true;
+    settings::loadFrom(file);
+    assert(settings::master && !settings::boxRamp);
+    settings::boxRamp = true;
+    assert(settings::saveTo(file));
+    settings::loadFrom(file);
+    assert(settings::master && settings::boxRamp && DeleteFileW(file));
+    puts("PASS box ramp defaults to on and is kept in the INI");
 }
 
 static void testBasketOperator() {
@@ -1823,8 +1128,9 @@ static void testBasketOperator() {
 
 int main() {
     testBasketOperator();
-    testBuckMe();
-    testTransportOrders();
+    testLocales();
+    testConflict();
+    testSettings();
     static vise_host_api_v1 api{};
     api.invoke_native = [](void *, uint64_t hash, vise_native_ctx_v1 *call) {
         fake::init(hash);
@@ -1835,11 +1141,6 @@ int main() {
         return VISE_OK;
     };
     game::host = &api;
-    testTransportActivities();
-    testTransportDialogue();
-    testTransportMarker();
-    testForecourt();
-    testDispatcherInteraction();
     start();
     truckModel = Benson;
     assert(!workshopBlocked(truck));
@@ -1860,10 +1161,6 @@ int main() {
     load.car = car;
     assert(workshopBlocked(truck));
     load.car = {};
-    transport::mission::testAssignment = truck;
-    assert(!strcmp(rampStatus(truck,false),uiText::get(uiText::Id::BusyJob)));
-    assert(workshopBlocked(truck) && !workshopBlocked(secondTruck));
-    transport::mission::testAssignment = {};
     fixture.objectCargo.object = sheet;
     assert(workshopBlocked(truck));
     fixture.objectCargo = {};
@@ -1878,7 +1175,7 @@ int main() {
     assert(!carrier(truck) && !transporter(truck));
     assert(workshopAccess(truck, 2) && !workshopTruck.valid());
     workshopOnline = false;
-    puts("PASS SprayGate reservation, wrong vehicle release, deck, steel, object, vehicle and VT guards");
+    puts("PASS SprayGate reservation, wrong vehicle release, deck, steel, object and vehicle guards");
     start();
     truckModel = Benson;
     assert(labelHash("INPUT_ENTER", true) == EnterVehicle);
@@ -2692,6 +1989,54 @@ int main() {
         }
     }
     puts("PASS steel ramp needs an empty flat bed or box, measured below the roof");
+    for (uint64_t key : {Benson, MB210}) {
+        for (float top : {0.f, 3.45f}) {
+            const bool box = top > 0;
+            auto fresh = [&] {
+                start();
+                truckModel = key;
+                bedId = bensonBeds[0];
+                deck = 1.25f;
+                roof = top;
+            };
+            for (Command cmd : {Toggle, ForcePlate}) {
+                fresh();
+                settings::boxRamp = false;
+                assert(steelAvailable(truck) != box);
+                step(80, cmd);
+                assert(present != box && r.mode == (box ? Idle : Ready));
+                assert(!box || (!spawns && strstr(lastMessage, "turned off for box bodies")));
+                settings::boxRamp = true;
+                assert(steelAvailable(truck)); // No restart needed.
+            }
+            fresh();
+            step(80, Toggle);
+            assert(r.mode == Ready);
+            settings::boxRamp = false;
+            assert(steelAvailable(truck)); // A deployed ramp can always be stowed.
+            step(80, Toggle);
+            assert(!present && r.mode == Idle);
+            settings::boxRamp = true;
+        }
+    }
+    puts("PASS box ramp switch stops new ramps on boxes only, a deployed ramp still stows");
+    for (uint64_t key : {Benson, MB210}) {
+        for (bool on : {true, false}) {
+            start();
+            truckModel = key;
+            bedId = bensonBeds[0];
+            deck = 1.25f;
+            roof = 3.45f;
+            original = true; // A car stands in the box, neither tied nor attached.
+            settings::boxRamp = on;
+            driver = car; // U from inside that car.
+            step(80, Toggle);
+            assert(r.mode == Ready && present && r.boxed && r.originalCar == car);
+            original = false;
+            settings::boxRamp = true;
+        }
+    }
+    puts("PASS U in a loose car inside a box brings out a ramp, with the switch on or off");
     start();
     truckModel = Benson;
     bedId = BensonTransport;
@@ -2746,6 +2091,14 @@ int main() {
         approach();
         step(40);
         assert(rigid && load.confirmed && rigidCalls == 2);
+        // Switched off, the straps stay and a loaded car still gets its ramp.
+        step(80, Toggle);
+        assert(!present && rigid && connected(load));
+        settings::boxRamp = false;
+        assert(rigid && steelAvailable(truck));
+        step(80, Toggle);
+        assert(r.mode == Ready && present && rigid && connected(load));
+        settings::boxRamp = true;
         trackControl();
         step(10);
     }
