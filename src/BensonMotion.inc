@@ -667,8 +667,14 @@ static Entity cargoOwner(Entity car) {
 static void steelCommand(float dt, Command cmd, Entity target = {}) {
     Entity aboard{};
     bool onFoot = true;
-    if (!target.valid())
+    if (!target.valid()) {
+        // A plate that moves while the player backs a car over it throws the
+        // car around. Only the rear control and the truck's cab work the ramp.
+        const Entity seat = driven();
+        if (cmd != Inspect && seat.valid() && !carrier(seat) && !same(seat, Mule))
+            return logLine("Ramp: not from inside a car. Use the lever at the rear of the truck.");
         target = steelTarget(aboard, onFoot);
+    }
     if (!target.valid() || slideActive(target))
         return;
     if (hasDeckObject(target) && cmd != Inspect)

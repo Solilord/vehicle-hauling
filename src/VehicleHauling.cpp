@@ -831,6 +831,19 @@ static bool emptyDeck(const Ramp &r) {
     }
     return true;
 }
+// Probes from above start inside a car that stands under a roof and miss it.
+// Look in from behind the truck to find it.
+static Entity carInside(Entity h, uint64_t key) {
+    const float rear = carrierRear(h, key);
+    for (float x : {0.f, -.60f, .60f})
+        for (float z : {.75f, 1.10f}) {
+            Entity touched{};
+            if (!pathClear(point(h, rear - .40f, x, z), point(h, rear + 4.3f, x, z), {}, &touched) &&
+                onCarrier(h, touched))
+                return touched;
+        }
+    return {};
+}
 // Offer the steel ramp on foot only where it can be used. A car already on
 // the deck still needs it to get down.
 static bool steelAvailable(Entity h) {
@@ -859,6 +872,8 @@ static bool steelAvailable(Entity h) {
     for (float y : {1.55f, 2.45f, .70f})
         if (onCarrier(h, trace(r, r.rear + y).entity))
             return true;
+    if (carInside(h, r.key).valid())
+        return true;
     findRoof(r);
     return boxRampAllowed(r) && emptyDeck(r) && !walledBed(r);
 }
@@ -943,6 +958,16 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
             logLine("Ramp: measured road below the carrier using static geometry.");
         }
     }
+    // The ground native can also report a level far below the road. The deck
+    // then looks too high to be one.
+    if (carrierBed && tail.truck && tail.z - r.road > 1.70f && tail.z - r.road < 2.5f) {
+        float road = staticRoadAtTail(h, r.rear);
+        if (isfinite(road) && tail.z - road > .48f && tail.z - road < 1.70f) {
+            r.road = road;
+            findRoof(r);
+            logLine("Ramp: ground reading too low, using static geometry.");
+        }
+    }
     r.rest = axis(r);
     char line[192];
     snprintf(line, sizeof line, "%s %s rear %.2f | deck above road %.2f / %.2f / %.2f | axis %.4g",
@@ -982,6 +1007,8 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
             if (!aboard.valid() && hit.entity != h && onCarrier(h, hit.entity))
                 aboard = hit.entity;
         }
+        if (!aboard.valid())
+            aboard = carInside(h, key);
         if (aboard.valid()) {
             if (!loadedDeck(r, aboard))
                 return abortRamp(r, "Benson: car detected, could not measure the deck.");
@@ -993,7 +1020,7 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
     if (cmd == Inspect)
         return abortRamp(r, line);
     if (blocked && carrierBed)
-        return abortRamp(r, "Benson: occupied. Press U in the car on the bed.");
+        return abortRamp(r, "Benson: occupied. Clear the bed first.");
     if (carrierBed && !boxRampAllowed(r))
         return abortRamp(r, "Ramp: turned off for box bodies in the mod settings.");
     if (carrierBed && (r.boxed || cmd != ForcePlate) && !emptyDeck(r))

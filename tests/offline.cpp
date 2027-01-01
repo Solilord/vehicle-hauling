@@ -449,7 +449,8 @@ uint64_t *invoke() {
             return result(2);
         }
         if (levelProbe) {
-            *arg<int *>(1) = loadBlocked || (walls && sideProbe);
+            *arg<int *>(1) = loadBlocked || (walls && sideProbe) || (original && !sideProbe);
+            *arg<Entity *>(4) = original && !sideProbe ? car : Entity{};
             return result(2);
         }
         if (roof > 0 && probeStart.z > roof) {
@@ -2006,7 +2007,7 @@ int main() {
         attached = seat != 2;
         truckModel = Benson;
         bedId = BensonTransport;
-        driver = seat == 0 ? truck : car;
+        driver = truck; // A car on the bed no longer works the ramp itself.
         carAt = {0, -1.8f, 1.05f};
         deck = 1.22f;
         mode = 1;
@@ -2098,7 +2099,7 @@ int main() {
     }
     puts("PASS box ramp switch stops new ramps on boxes only, a deployed ramp still stows");
     for (uint64_t key : {Benson, MB210}) {
-        for (bool on : {true, false}) {
+        for (bool low : {false, true}) for (bool on : {true, false}) {
             start();
             truckModel = key;
             bedId = bensonBeds[0];
@@ -2106,14 +2107,25 @@ int main() {
             roof = 3.45f;
             original = true; // A car stands in the box, neither tied nor attached.
             settings::boxRamp = on;
-            driver = car; // U from inside that car.
+            for (Command cmd : {Toggle, ForcePlate}) {
+                driver = car;
+                step(110, cmd);
+                assert(r.mode == Idle && !spawns && strstr(lastMessage, "not from inside a car"));
+            }
+            driver = truck; // The cab and the rear control still work.
+            groundBias = low ? -.55f : 0.f;
+            assert(low || steelAvailable(truck));
             step(110, Toggle);
             assert(r.mode == Ready && present && r.boxed && r.originalCar == car);
+            driver = car; // Stowing under the car is refused as well.
+            steelCommand(.05f, Toggle);
+            assert(r.mode == Ready && present);
             original = false;
+            groundBias = 0.f;
             settings::boxRamp = true;
         }
     }
-    puts("PASS U in a loose car inside a box brings out a ramp, with the switch on or off");
+    puts("PASS the ramp ignores keys from inside a car, a loose car in a box gets it from the truck");
     start();
     truckModel = Benson;
     bedId = BensonTransport;
@@ -2173,9 +2185,11 @@ int main() {
         assert(!present && rigid && connected(load));
         settings::boxRamp = false;
         assert(rigid && steelAvailable(truck));
+        driver = truck;
         step(110, Toggle);
         assert(r.mode == Ready && present && rigid && connected(load));
         settings::boxRamp = true;
+        driver = car;
         trackControl();
         step(10);
     }

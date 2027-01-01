@@ -21,14 +21,14 @@ Close the game, copy `VehicleHauling.asi` into the VISE `plugins` folder and rem
 | Body | How the car gets up | How it is held |
 | --- | --- | --- |
 | Sliding bed | Lower the bed at a rear lever | Native hitch |
-| Empty flat bed | Steel ramp at the rear lever or with <kbd>U</kbd> | Four straps |
+| Empty flat bed | Steel ramp at the rear lever, or with <kbd>U</kbd> in the truck's cab | Four straps |
 | Empty box, open rear | Steel ramp, can be turned off in the settings | Four straps |
 | MB2-10 bed with folding ramps | Its own ramps | Four straps |
 | Open body with high walls | No ramp | |
 
 The steel ramp slides out from under the deck, comes up to its edge and tips down to the road. Wait until it has stopped.
 
-Park, drive the car on and stop. It is secured by itself. To unload, get into the car. Off the sliding bed, press D-pad right when the hint at the bottom right appears, then back down.
+Park, drive the car on and stop. It is secured by itself. To unload, bring out the ramp first, it does not react from inside a car. Then get into the car. Off the sliding bed, press D-pad right when the hint at the bottom right appears, then back down.
 
 Trucks: '97 Benson and JoBuilt MB2-10 with any of these bodies. Mule, D7700, Yankee, Biff and Rubble with the sliding bed.
 
