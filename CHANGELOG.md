@@ -1,6 +1,6 @@
 # Changelog
 
-## Vehicle Hauling 0.1.0 (unreleased)
+## Vehicle Hauling 0.1.0 (2027-01-01)
 
 Based on Enhanced Trucks 0.9.67 by GrandBirdWatch, changed from 2027-01-01.
 
