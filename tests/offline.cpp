@@ -126,8 +126,9 @@ bool rigidAllowed();
 void notify(const char *msg) {
     snprintf(lastMessage, sizeof lastMessage, "%s", msg);
 }
+uint64_t sheetModel = 0xe402052cd5382ef2ull;
 BOOL spawn(uint64_t key, V p, Entity *h) {
-    assert(key == 0xe402052cd5382ef2ull);
+    assert(key == sheetModel);
     ++spawns;
     present = true;
     origin = p;
@@ -176,6 +177,8 @@ static Ramp &r = fixture.steel;
 static Cargo &load = fixture.cargo;
 }
 namespace fake {
+float sheetScale = 1.f;
+V altSize{2.4f, 6.f, .05f};
 bool rigidAllowed() { return mule::trackedModel(carModel) || bedId != mule::carrierPart(truckModel); }
 bool listedInteraction = false, listedTarget = false;
 int filterChanges = 0;
@@ -341,7 +344,7 @@ uint64_t *invoke() {
     case 0x6DEF2C9A2589560Cull:
         if (h == secondTruck)
             return result(mule::MB210);
-        return result(h == truck ? truckModel : h == sheet ? mule::Steel : carModel);
+        return result(h == truck ? truckModel : h == sheet ? sheetModel : carModel);
     case 0x75A99B7EA928EC77ull:
         return result(h == car && (attached || rigid) ? truck : Entity{});
     case 0xA03313B33C26950Bull:
@@ -357,6 +360,11 @@ uint64_t *invoke() {
     case 0x91D0AAF83DCF226Aull:
         return result(h == truck || h == ped ? yaw : carYaw);
     case 0x2FAB58182347222Aull: {
+        if (args[0] == mule::SteelAlt) {
+            *arg<V *>(1) = {-altSize.x / 2, -altSize.y / 2, 0};
+            *arg<V *>(2) = {altSize.x / 2, altSize.y / 2, altSize.z};
+            return out;
+        }
         bool isTruck = args[0] == truckModel;
         float w = isTruck ? 2.1f : carWidth,
               l = isTruck ? (truckModel == mule::Benson ? 4.2f : truckModel == mule::MB210 ? 4.03f : 3.1f)
@@ -547,6 +555,10 @@ uint64_t *invoke() {
         assert(*arg<Entity *>(0) == sheet);
         present = false;
         ++deletes;
+        return out;
+    case vise::natives::OBJECT::_SET_OBJECT_SCALE:
+        assert(h == sheet && count == 3);
+        sheetScale = arg<float>(2);
         return out;
     case 0x40A63F48119529C5ull:
         return result(attached || rigid);
@@ -765,17 +777,22 @@ static void testSettings() {
     wchar_t dir[MAX_PATH]{}, file[MAX_PATH]{};
     assert(GetFullPathNameW(L"build", MAX_PATH, dir, nullptr) < MAX_PATH && GetTempFileNameW(dir, L"ect", 0, file));
     settings::loadFrom(file);
-    assert(settings::master && settings::boxRamp);
+    assert(settings::master && settings::boxRamp && settings::rampLook == 0);
+    settings::setRampLook(7);
+    assert(settings::rampLook == 0);
+    settings::setRampLook(2);
     settings::boxRamp = false;
     assert(settings::saveTo(file));
     settings::boxRamp = true;
+    settings::setRampLook(0);
     settings::loadFrom(file);
-    assert(settings::master && !settings::boxRamp);
+    assert(settings::master && !settings::boxRamp && settings::rampLook == 2);
+    settings::setRampLook(0);
     settings::boxRamp = true;
     assert(settings::saveTo(file));
     settings::loadFrom(file);
     assert(settings::master && settings::boxRamp && DeleteFileW(file));
-    puts("PASS box ramp defaults to on and is kept in the INI");
+    puts("PASS box ramp and plate choice have defaults and are kept in the INI");
 }
 
 static void testBasketOperator() {
@@ -1846,9 +1863,10 @@ int main() {
             assert(fabsf(p.z - want.z) < .001f && hypotf(p.x - want.x, p.y - want.y) < .001f);
         }
     };
-    for (int i = 0; i < 62; i++) {
+    for (int i = 0; i < 100; i++) {
         step();
-        checkPins();
+        if (r.progress > .69f)
+            checkPins();
     }
     assert(r.mode == Ready);
     truckPos.z = -.09f;
@@ -1856,16 +1874,75 @@ int main() {
     checkPins();
     step(18, Toggle);
     checkPins();
-    step(50);
+    step(90);
     assert(!present);
     puts("PASS both pin positions while lowering, raising, banked and under suspension travel");
+    for (int look : {FullSheet, NarrowSheet, OtherSheet}) {
+        start();
+        truckModel = Benson;
+        sheetScale = 1.f;
+        sheetModel = look == OtherSheet ? SteelAlt : Steel;
+        settings::rampLook = look;
+        step(1, Toggle);
+        assert(r.mode == Extend && r.look.model == sheetModel && sheetScale == r.look.scale);
+        float lastReach = 1e9f;
+        bool tipped = false;
+        for (int i = 0; i < 110 && r.mode != Ready; ++i) {
+            const V hinge = lip(r), top = platePoint(sheet, r.look, 0), foot = platePoint(sheet, r.look, r.look.length);
+            const float in = (top.x - hinge.x) * r.forward.x + (top.y - hinge.y) * r.forward.y;
+            if (i == 0) // Stowed: nearly all of the plate is under the deck.
+                assert(in > r.look.length - .5f && top.z < hinge.z - .15f);
+            assert(in <= lastReach + .001f);
+            if (in > .30f) // Never through the deck, never tipping while still under it.
+                assert(top.z < hinge.z - .10f && fabsf(top.z - foot.z) < .002f);
+            tipped |= foot.z < top.z - .2f;
+            lastReach = in;
+            step();
+        }
+        assert(tipped && r.mode == Ready && collision);
+        const V hinge = lip(r), top = platePoint(sheet, r.look, 0), foot = platePoint(sheet, r.look, r.look.length);
+        assert(hypotf(top.x - hinge.x, top.y - hinge.y) < .002f && fabsf(top.z - hinge.z) < .002f);
+        assert(fabsf(foot.z - .012f) < .002f);
+        step(110, Toggle);
+        assert(r.mode == Idle && !present);
+    }
+    // A sheet of the wrong size falls back to the proven one.
+    start();
+    truckModel = Benson;
+    altSize = {.8f, 2.f, .05f};
+    sheetModel = Steel;
+    settings::rampLook = OtherSheet;
+    step(110, Toggle);
+    assert(r.mode == Ready && r.look.model == Steel && r.look.scale == 1.f);
+    altSize = {2.4f, 6.f, .05f};
+    settings::rampLook = FullSheet;
+    // On a slope the plate starts parallel to the deck, not to the horizon.
+    for (float slope : {-.15f, .15f}) {
+        start();
+        truckModel = Benson;
+        r.truck = truck;
+        r.key = Benson;
+        r.plate = sheet;
+        r.forward = {0, 1, 0};
+        r.level = slope;
+        r.footZ = -1;
+        r.progress = 0;
+        present = true;
+        pose(r, load);
+        const V hinge = lip(r), top = platePoint(sheet, r.look, 0), foot = platePoint(sheet, r.look, r.look.length);
+        assert(fabsf(atan2f(top.z - foot.z, top.y - foot.y) - slope) < .002f);
+        const float below = (hinge.z - top.z) * cosf(slope) + (top.y - hinge.y) * sinf(slope);
+        assert(fabsf(below - .16f) < .01f);
+    }
+    assert(truckLevel(0, 1) == 0 && truckLevel(5, 1) == .28f && truckLevel(NAN, 1) == 0);
+    puts("PASS plate slides out under the deck, lifts, tips and stows in every look and on slopes");
     for (float height : {1.05f, 1.23f, 1.63f}) {
         for (float heading : {0.f, 1.4f, -2.8f}) {
             start();
             truckModel = Benson;
             deck = height;
             yaw = heading;
-            step(80, Toggle);
+            step(110, Toggle);
             assert(r.mode == Ready);
             V top = point(sheet, 3.353f, -.0625f, .045f);
             V foot = point(sheet, -3.345f, -.0625f, .045f);
@@ -1898,8 +1975,8 @@ int main() {
             for (int j = 0; j < 13; j++)
                 step(2, Forward);
             assert(r.lipCm == 45 && collision && r.mode == Ready && spawns == 1);
-            step(70, Toggle);
-            step(80, Toggle);
+            step(110, Toggle);
+            step(110, Toggle);
             assert(r.lipCm == 45 && r.mode == Ready && spawns == 2);
         }
     }
@@ -1908,17 +1985,17 @@ int main() {
         truckModel = Benson;
         deck = 1.23f;
         landingZ = groundAtFoot;
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Ready && collision && isfinite(r.pitch));
         if (groundAtFoot > -4)
             assert(fabsf(point(sheet, -3.345f, -.0625f, .045f).z - landingZ - .012f) < .002f);
-        step(70, Toggle);
+        step(110, Toggle);
         assert(!present && r.mode == Idle);
     }
     start();
     truckModel = Benson;
     noRoad = true;
-    step(80, Toggle);
+    step(110, Toggle);
     assert(r.mode == Ready && collision && isfinite(r.pitch));
     puts("PASS ramp deploys on uphill/downhill and missing terrain readings");
     puts("PASS Benson 65 cm rear lip, 2 cm vertical trim, horizontal trim, limits, fallback, stow and "
@@ -1933,7 +2010,7 @@ int main() {
         carAt = {0, -1.8f, 1.05f};
         deck = 1.22f;
         mode = 1;
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Ready && r.originalCar == car && !angle && !load.car.valid());
         driver = car;
         step(5);
@@ -1979,12 +2056,12 @@ int main() {
             step(5, Toggle);
             assert(!spawns && r.mode == Idle && strstr(lastMessage, "occupied"));
             loadBlocked = false;
-            step(80, Toggle);
+            step(110, Toggle);
             assert(r.mode == Ready && r.boxed == (top > 0) && collision);
             assert(fabsf(lip(r).z - deck - .012f) < .002f);
             loadBlocked = true; // A deployed ramp can always be stowed.
             assert(steelAvailable(truck));
-            step(80, Toggle);
+            step(110, Toggle);
             assert(!present && r.mode == Idle);
         }
     }
@@ -2003,18 +2080,18 @@ int main() {
                 fresh();
                 settings::boxRamp = false;
                 assert(steelAvailable(truck) != box);
-                step(80, cmd);
+                step(110, cmd);
                 assert(present != box && r.mode == (box ? Idle : Ready));
                 assert(!box || (!spawns && strstr(lastMessage, "turned off for box bodies")));
                 settings::boxRamp = true;
                 assert(steelAvailable(truck)); // No restart needed.
             }
             fresh();
-            step(80, Toggle);
+            step(110, Toggle);
             assert(r.mode == Ready);
             settings::boxRamp = false;
             assert(steelAvailable(truck)); // A deployed ramp can always be stowed.
-            step(80, Toggle);
+            step(110, Toggle);
             assert(!present && r.mode == Idle);
             settings::boxRamp = true;
         }
@@ -2030,7 +2107,7 @@ int main() {
             original = true; // A car stands in the box, neither tied nor attached.
             settings::boxRamp = on;
             driver = car; // U from inside that car.
-            step(80, Toggle);
+            step(110, Toggle);
             assert(r.mode == Ready && present && r.boxed && r.originalCar == car);
             original = false;
             settings::boxRamp = true;
@@ -2069,34 +2146,34 @@ int main() {
         truckModel = Benson;
         bedId = bensonBeds[0];
         roof = top;
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Ready);
         approach();
         step(40);
         assert(rigid && !attaches && load.confirmed && load.mount.active);
-        step(80, Toggle);
+        step(110, Toggle);
         assert(!present && rigid && connected(load));
         driver = truck;
         velocity = 4;
         step(10);
         assert(rigid && trackCollisionOff && trackReleaseTruck(car) != truck);
         velocity = 0;
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Ready && rigid);
         driver = car;
         assert(trackReleaseTruck(car) == truck);
         trackControl();
-        step(60);
+        step(110);
         assert(!rigid && !load.car.valid() && !trackStatic && !trackCollisionOff && rigidCalls == 1);
         approach();
         step(40);
         assert(rigid && load.confirmed && rigidCalls == 2);
         // Switched off, the straps stay and a loaded car still gets its ramp.
-        step(80, Toggle);
+        step(110, Toggle);
         assert(!present && rigid && connected(load));
         settings::boxRamp = false;
         assert(rigid && steelAvailable(truck));
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Ready && present && rigid && connected(load));
         settings::boxRamp = true;
         trackControl();
@@ -2242,7 +2319,7 @@ int main() {
     step(1, Toggle);
     assert(!spawns);
     velocity = 0;
-    step(80, Lever);
+    step(110, Lever);
     assert(r.key == Benson && r.mode == Ready && collision);
     step(2, LipDown);
     assert(r.heightCm == -2 && r.mode == Ready && collision);
@@ -2252,17 +2329,17 @@ int main() {
     step(2, Lever);
     assert(r.mode == Ready);
     carAt = {1.8f, steelControlY, 0};
-    step(70, Lever);
+    step(110, Lever);
     assert(!present && r.mode == Idle);
-    step(80, Lever);
+    step(110, Lever);
     assert(r.mode == Ready);
     approach();
     step(30);
     assert(load.confirmed && attached && load.truckKey == Benson);
-    step(70, Toggle);
+    step(110, Toggle);
     assert(!present && attached && connected(load));
     driver = truck;
-    step(80, Toggle);
+    step(110, Toggle);
     assert(r.mode == Ready);
     driver = car;
     attached = false; // the game handled its release prompt
@@ -2274,7 +2351,7 @@ int main() {
     mode = 1;
     step(180, Toggle);
     assert(r.mode == Down && !spawns);
-    step(80, Toggle);
+    step(110, Toggle);
     assert(r.mode == Idle && !angle);
     puts("PASS Benson bed inspection, cab and rear-side interlocks, ramp, transport, release and joint");
     start();
@@ -2296,15 +2373,15 @@ int main() {
     rayHit = false;
     step(5, Toggle);
     assert(!spawns);
-    step(80, ForcePlate);
+    step(110, ForcePlate);
     assert(r.mode == Ready);
     puts("PASS model, stopped, box, inspect, missing ray and manual override");
     for (float heading : {0.f, 1.57f, -2.7f, 3.14f}) {
         start();
         yaw = heading;
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Ready && present && collision);
-        step(70, Toggle);
+        step(110, Toggle);
         assert(r.mode == Idle && !present && deletes == 1);
     }
     start();
@@ -2313,13 +2390,13 @@ int main() {
     assert(!present && deletes == 1);
     start();
     misaligned = true;
-    step(80, Toggle);
+    step(110, Toggle);
     assert(!present && !collision);
     puts("PASS steel ramp headings, stow, cancellation and misalignment");
     for (auto key : {Benson, Mule}) {
         start();
         truckModel = key;
-        step(12, Toggle);
+        step(key == Benson ? 70 : 12, Toggle);
         velocity = 8;
         for (int j = 0; j < 70; j++) {
             truckPos.x += .12f;
@@ -2349,11 +2426,11 @@ int main() {
         velocity = 0;
         step(30);
         assert(present && collision && !deletes);
-        step(70, Toggle);
+        step(110, Toggle);
         assert(!present && r.mode == Idle && deletes == 1);
         start();
         truckModel = key;
-        step(80, Toggle);
+        step(110, Toggle);
         truckModel = 9;
         step();
         assert(!present && r.mode == Idle && deletes == 1);
@@ -2365,7 +2442,7 @@ int main() {
         mode = sign;
         step(180, Toggle);
         assert(r.mode == Down && !spawns);
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Idle && !angle);
     }
     start();
@@ -2374,7 +2451,7 @@ int main() {
     assert(r.mode == Ready && !angle && spawns == 1);
     puts("PASS positive, reverse and unresponsive joint");
     start();
-    step(80, Toggle);
+    step(110, Toggle);
     driver = car;
     carAt = {0, -1.2f, 0.85f};
     step(25);
@@ -2400,14 +2477,14 @@ int main() {
     assert(!attaches);
     step(24);
     assert(attached && load.confirmed && attaches == 1);
-    step(70, Toggle);
+    step(110, Toggle);
     assert(!present && attached);
     driver = truck;
     velocity = 4;
     step(10);
     assert(attached);
     velocity = 0;
-    step(80, Toggle);
+    step(110, Toggle);
     assert(attached && r.mode == Ready);
     driver = car;
     attached = false; // the game handled its release prompt
@@ -2416,13 +2493,13 @@ int main() {
     assert(!attached && attaches == 1);
     puts("PASS rear approach, speed, direction, lateral and vertical limits, latch, haul and unload");
     start();
-    step(80, Toggle);
+    step(110, Toggle);
     approach();
     refuse = true;
     step(70);
     assert(!load.car.valid() && !load.confirmed && !attached && attaches == 1);
     start();
-    step(80, Toggle);
+    step(110, Toggle);
     approach();
     carWidth = 3.1f;
     step(40);
@@ -2432,7 +2509,7 @@ int main() {
         start();
         truckModel = Benson;
         bedId = BensonTransport;
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Ready);
         approach();
         if (scenario == 0)
@@ -2534,9 +2611,9 @@ int main() {
     runDeck(75);
     assert(!preview.active() && !present);
     groundBias = deck - .41f;
-    step(80, Toggle);
+    step(110, Toggle);
     assert(r.mode == Ready && fabsf(r.road) < .001f && collision);
-    step(80, Toggle);
+    step(110, Toggle);
     assert(r.mode == Idle && !present);
     puts("PASS MB2-10 reload, occupied and visible sheet guards, 41 cm false road reading and steel stow");
 
@@ -2612,7 +2689,7 @@ int main() {
     puts("PASS tracked rigid mounting, reverse, stow, drift repair, re-open, driver unlock and recovery");
 
     driver = truck;
-    step(80, Toggle);
+    step(110, Toggle);
     assert(r.mode == Ready);
     refuse = true;
     approach();
@@ -2626,7 +2703,7 @@ int main() {
     step(20);
     assert(!rigid && !load.car.valid() && r.blocked == car);
     driver = truck;
-    step(80, Toggle);
+    step(110, Toggle);
     assert(!present && r.mode == Idle);
     puts("PASS tracked external ramp, refusal, re-approach and release lockout");
 
@@ -2695,9 +2772,9 @@ int main() {
         preview.toggle(truck, r, load, true);
         runDeck(75);
         assert(!preview.active());
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Ready && carrierRamp(r));
-        step(80, Toggle);
+        step(110, Toggle);
         assert(r.mode == Idle && !present);
         fitSlot.p.y += .35f;
         memcpy(poses + 48 * 7, &fitSlot, 48);

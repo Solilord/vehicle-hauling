@@ -49,7 +49,7 @@ static bool carrierModel(uint64_t key) { return carrierPart(key) != 0; }
 static bool largeCarrier(uint64_t key) { return carrierPart(key) == MBTransport; }
 static bool originalCarrier(uint64_t key) { return key == Benson || key == MB210; }
 constexpr uint64_t Steel = 0xE402052CD5382EF2ull; // prop_am_steel_sheet_01a
-constexpr float length = 6.698f;
+#include "RampPlate.h"
 enum Mode { Idle, Lower, Down, Raise, Extend, Checking, Ready, Retract };
 enum Command { None, Toggle, ForcePlate, Inspect, Lever, Rearward, Forward, LipUp, LipDown };
 struct Ramp {
@@ -63,10 +63,13 @@ struct Ramp {
     float rear, road, bed, probe, pitch, progress, rest, travel, best;
     float since, scan, still, direction, latchLog;
     bool joint, fallback, retryReverse, muleCarrier;
+    Plate look = steelSheet(1.f);
+    float level;     // Slope of the truck itself. The stowed plate lies parallel to its deck.
     bool boxed;      // The body has a roof. Measure its floor from below it.
     float ceiling;   // Probe start above the anchor for a boxed body.
     int lipCm = -65, heightCm = 0;
 };
+static bool ownPlate(const Ramp &r) { return same(r.plate, r.look.model); }
 static bool carrierRamp(const Ramp &r) {
     return r.key == Mule ? r.muleCarrier : carrierModel(r.key);
 }
@@ -235,7 +238,7 @@ static void closeRamp(Ramp &r) {
         target(r, 0);
         control(r, false);
     }
-    if (same(r.plate, Steel)) {
+    if (ownPlate(r)) {
         SET_ENTITY_COLLISION(r.plate, false, false, false);
         SET_ENTITY_VISIBLE(r.plate, false);
         alignas(16) Entity owned = r.plate;
@@ -359,17 +362,19 @@ static V lip(const Ramp &r) {
 }
 static void hingeAngles(Ramp &r, V top) {
     if (carrierRamp(r)) {
-        V left = hingePoint(r, -1.3695f), right = hingePoint(r, 1.3695f);
-        r.hingeAxis = {(right.x - left.x) / 2.739f, (right.y - left.y) / 2.739f,
-                       (right.z - left.z) / 2.739f};
+        V left = hingePoint(r, -r.look.half), right = hingePoint(r, r.look.half);
+        r.hingeAxis = {(right.x - left.x) / (2 * r.look.half), (right.y - left.y) / (2 * r.look.half),
+                       (right.z - left.z) / (2 * r.look.half)};
     }
-    r.pitch = asinf(fmaxf(-.48f, fminf(.48f, (top.z - r.footZ) / length)));
+    r.pitch = asinf(fmaxf(-.48f, fminf(.48f, (top.z - r.footZ) / r.look.length)));
 }
 static void pose(Ramp &r, const Cargo &load) {
     V p = lip(r);
     hingeAngles(r, p);
-    float a = r.pitch * smooth(carrierRamp(r) ? r.progress : (r.progress - .55f) / .45f);
-    float slide = carrierRamp(r) || r.originalCar.valid() || load.car.valid()
+    const PlateTravel travel = plateTravel(r.progress, r.look.length);
+    float a = carrierRamp(r) ? r.level + (r.pitch - r.level) * travel.tilt
+                             : r.pitch * smooth((r.progress - .55f) / .45f);
+    float slide = carrierRamp(r) ? 0.f : r.originalCar.valid() || load.car.valid()
                       ? 0.f
                       : 2.75f * (1 - smooth(r.progress / .55f));
     if (carrierRamp(r)) {
@@ -380,15 +385,22 @@ static void pose(Ramp &r, const Cargo &load) {
         float heading = atan2f(axis.y, axis.x) - atan2f(sinf(a) * sinf(r.bank), cosf(r.bank));
         r.forward = {-sinf(heading), cosf(heading), 0};
     }
-    float dx = .0625f * cosf(r.bank) - .045f * sinf(r.bank);
-    float dz = -.0625f * sinf(r.bank) - .045f * cosf(r.bank);
-    float dy = slide - 3.353f * cosf(a) - dz * sinf(a);
+    float dx = -r.look.x * cosf(r.bank) - r.look.z * sinf(r.bank);
+    float dz = r.look.x * sinf(r.bank) - r.look.z * cosf(r.bank);
+    float dy = slide - r.look.top * cosf(a) - dz * sinf(a);
     V f = r.forward;
     r.lastTop = p;
     r.lastAxis = carrierRamp(r) ? r.hingeAxis : f;
     p.x += f.x * dy + f.y * dx;
     p.y += f.y * dy - f.x * dx;
-    p.z += dz * cosf(a) - 3.353f * sinf(a);
+    p.z += dz * cosf(a) - r.look.top * sinf(a);
+    if (carrierRamp(r)) {
+        // Out from under the deck, along the truck and not along the horizon.
+        const float along = travel.inset * cosf(r.level) + travel.drop * sinf(r.level);
+        p.x += f.x * along;
+        p.y += f.y * along;
+        p.z += travel.inset * sinf(r.level) - travel.drop * cosf(r.level);
+    }
     SET_ENTITY_ROTATION(r.plate, {a, r.bank, atan2f(-f.x, f.y)}, 2, false);
     SET_ENTITY_COORDS_NO_OFFSET(r.plate, p, false, false, false, 0);
 }
@@ -399,7 +411,7 @@ static void solvePitch(Ramp &r, bool tracking = false) {
     float g = (tracking || r.mode == Ready) && isfinite(r.footZ) ? r.footZ - .012f : r.road;
     if (tracking)
         g += top.z - r.lastLanding.z;
-    float reach = 6.58f;
+    float reach = r.look.length - .118f;
     for (int i = 0; i < 4; i++) {
         V p = top;
         // Probe just beyond the moving plate so its collision cannot lift the foot.
@@ -418,15 +430,15 @@ static void solvePitch(Ramp &r, bool tracking = false) {
             break;
         }
         g = surface;
-        float drop = fmaxf(-.48f, fminf(.48f, (top.z - g - .012f) / length));
-        float next = length * sqrtf(1 - drop * drop);
+        float drop = fmaxf(-.48f, fminf(.48f, (top.z - g - .012f) / r.look.length));
+        float next = r.look.length * sqrtf(1 - drop * drop);
         if (fabsf(reach - next) < .005f)
             break;
         reach = next;
     }
     r.footZ = g + .012f;
-    r.lastLanding = {top.x - length * r.forward.x, top.y - length * r.forward.y, top.z};
-    r.pitch = asinf(fmaxf(-.48f, fminf(.48f, (top.z - r.footZ) / length)));
+    r.lastLanding = {top.x - r.look.length * r.forward.x, top.y - r.look.length * r.forward.y, top.z};
+    r.pitch = asinf(fmaxf(-.48f, fminf(.48f, (top.z - r.footZ) / r.look.length)));
     if (carrierRamp(r)) {
         hingeAngles(r, lip(r));
         if (tracking)
@@ -448,6 +460,7 @@ static bool followTruck(Ramp &r, const Cargo &load) {
     if (!isfinite(n) || n < .001f || !isfinite(r.anchor.z))
         return false;
     r.forward = {dx / n, dy / n, 0};
+    r.level = truckLevel(front.z - r.anchor.z, n);
     V top = lip(r);
     hingeAngles(r, top);
     V axis = carrierRamp(r) ? r.hingeAxis : r.forward;
@@ -456,7 +469,7 @@ static bool followTruck(Ramp &r, const Cargo &load) {
         if (width > .001f)
             r.forward = {-axis.y / width, axis.x / width, 0};
     }
-    float x = top.x - length * r.forward.x, y = top.y - length * r.forward.y;
+    float x = top.x - r.look.length * r.forward.x, y = top.y - r.look.length * r.forward.y;
     bool resample =
         hypotf(x - r.lastLanding.x, y - r.lastLanding.y) > .06f || fabsf(top.z - r.lastLanding.z) > .20f;
     if (resample)
@@ -471,7 +484,7 @@ static bool followTruck(Ramp &r, const Cargo &load) {
 }
 static bool atSteelControl(Entity h);
 static void adjustRamp(Ramp &r, const Cargo &load, Command cmd) {
-    if (!carrierRamp(r) || r.mode != Ready || !same(r.plate, Steel) || !parked(r.truck))
+    if (!carrierRamp(r) || r.mode != Ready || !ownPlate(r) || !parked(r.truck))
         return;
     if (driven() != r.truck && !atSteelControl(r.truck))
         return logLine("Benson: adjust from cab or beside the side controls.");
@@ -495,6 +508,11 @@ static void adjustRamp(Ramp &r, const Cargo &load, Command cmd) {
     logLine(message);
 }
 static void extend(Ramp &r, const Cargo &load) {
+    r.look = choosePlate(settings::rampLook);
+    {
+        V front = point(r.truck, r.rear + 1.f);
+        r.level = truckLevel(front.z - r.anchor.z, hypotf(front.x - r.anchor.x, front.y - r.anchor.y));
+    }
     findPivot(r, load);
     solvePitch(r);
     V p = lip(r);
@@ -502,10 +520,12 @@ static void extend(Ramp &r, const Cargo &load) {
     p.y -= 3.33f * r.forward.y;
     p.z += 1.5f;
     // Only the returned object belongs to this plugin. Never claim a nearby prop.
-    if (!spawnObject(Steel, p, &r.plate) || !same(r.plate, Steel))
+    if (!spawnObject(r.look.model, p, &r.plate) || !ownPlate(r))
         return abortRamp(r, "Ramp: steel plate spawn failed.");
     if (!same(r.truck, r.key))
         return abortRamp(r, "Ramp: truck lost during spawn.");
+    if (r.look.scale != 1.f)
+        game::invoke<void>(vise::natives::OBJECT::_SET_OBJECT_SCALE, r.plate, r.look.scale);
     SET_ENTITY_VISIBLE(r.plate, true);
     SET_ENTITY_COLLISION(r.plate, false, true, false);
     FREEZE_ENTITY_POSITION(r.plate, true);
@@ -515,20 +535,20 @@ static void extend(Ramp &r, const Cargo &load) {
     logLine("Ramp: extending steel ramp. Keep clear.");
 }
 static void plateFrame(Ramp &r, const Cargo &load, float dt) {
-    if (!same(r.plate, Steel))
+    if (!ownPlate(r))
         return abortRamp(r, "Ramp: ramp lost.");
     if (!followTruck(r, load) || r.mode == Ready)
         return;
     if (r.mode == Checking) {
-        V p = lip(r), hi = point(r.plate, 3.353f, -0.0625f, 0.045f),
-          lo = point(r.plate, -3.345f, -0.0625f, 0.045f);
+        V p = lip(r), hi = platePoint(r.plate, r.look, 0),
+          lo = platePoint(r.plate, r.look, r.look.length);
         if (!(hypotf(hi.x - p.x, hi.y - p.y) < 0.15f && fabsf(hi.z - p.z) < 0.10f &&
-              fabsf(lo.z - p.z + length * sinf(r.pitch)) < 0.12f))
+              fabsf(lo.z - p.z + r.look.length * sinf(r.pitch)) < 0.12f))
             return abortRamp(r, "Ramp: ramp alignment failed.");
         if (carrierRamp(r)) {
             float error = 0;
-            for (float x : {-1.3695f, 1.3695f}) {
-                V want = hingePoint(r, x), actual = point(r.plate, 3.353f, x - .0625f, .045f);
+            for (float x : {-r.look.half, r.look.half}) {
+                V want = hingePoint(r, x), actual = platePoint(r.plate, r.look, 0, x);
                 error =
                     fmaxf(error, hypotf(hypotf(actual.x - want.x, actual.y - want.y), actual.z - want.z));
             }
@@ -546,7 +566,7 @@ static void plateFrame(Ramp &r, const Cargo &load, float dt) {
         r.mode = Ready;
         return logLine("Ramp: ramp deployed. U to stow.");
     }
-    r.progress = fminf(1, fmaxf(0, r.progress + (r.mode == Extend ? dt : -dt) / 2.8f));
+    r.progress = fminf(1, fmaxf(0, r.progress + (r.mode == Extend ? dt : -dt) / (carrierRamp(r) ? CarrierRampSeconds : 2.8f)));
     pose(r, load);
     if (r.progress == 1 && r.mode == Extend)
         r.mode = Checking;
@@ -1221,7 +1241,7 @@ static void frame(Ramp &r, Cargo &load, float dt, Command cmd,
             return;
         if (r.joint)
             raiseBed(r, false);
-        else if (same(r.plate, Steel)) {
+        else if (ownPlate(r)) {
             SET_ENTITY_COLLISION(r.plate, false, true, false);
             r.mode = Retract;
         }

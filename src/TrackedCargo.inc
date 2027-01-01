@@ -5,7 +5,7 @@ static void isolateTracks(Cargo &load, bool refreshed = false) {
     auto &m = load.mount;
     const auto *state = findVehicle(load.truck);
     SET_ENTITY_NO_COLLISION_ENTITY(load.car, load.truck, true);
-    if (state && same(state->steel.plate, Steel))
+    if (state && ownPlate(state->steel))
         SET_ENTITY_NO_COLLISION_ENTITY(load.car, state->steel.plate, true);
 
     // Leave the parked, empty cab detectable for the game's entry action.

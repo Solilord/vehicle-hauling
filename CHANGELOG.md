@@ -7,6 +7,8 @@ Based on Enhanced Trucks 0.9.67 by GrandBirdWatch, changed from 2027-01-01.
 - Offer the steel ramp only on an empty flat bed or in an empty box body with an open rear. Trucks with a sliding bed use the bed controls. Open bodies with high walls take no ramp.
 - Add a mod menu switch for the steel ramp on box bodies, on by default. Stowing a deployed ramp and getting a car out of a box stay possible with the switch off.
 - Bring out a ramp with U from inside a loose car in a box. The deck under it was measured from above the roof before.
+- Slide the steel ramp out from under the deck instead of showing it at full length behind the truck. It stays parallel to the deck on slopes and takes 4.8 seconds.
+- Add a menu choice between three ramp plates. Plates 2 and 3 have not been checked in the game yet.
 - Leave the MB2-10 bed with folding ramps (`d546a57a`) to its own ramps.
 - Tie cars down with four native straps on flat beds, in boxes and on beds with their own ramps. Release from the driver's seat with D-pad right. A hint at the bottom right shows the button.
 - Remove the vehicle delivery jobs with their dispatcher, map markers, payments and debug options.

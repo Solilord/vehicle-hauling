@@ -1,3 +1,5 @@
+<img src="docs/brand/banner.svg" width="100%" alt="Vehicle Hauling">
+
 # Vehicle Hauling
 
 Load, tie down and haul cars on the trucks of GTA VI story mode.
@@ -24,6 +26,8 @@ Close the game, copy `VehicleHauling.asi` into the VISE `plugins` folder and rem
 | MB2-10 bed with folding ramps | Its own ramps | Four straps |
 | Open body with high walls | No ramp | |
 
+The steel ramp slides out from under the deck, comes up to its edge and tips down to the road. Wait until it has stopped.
+
 Park, drive the car on and stop. It is secured by itself. To unload, get into the car. Off the sliding bed, press D-pad right when the hint at the bottom right appears, then back down.
 
 Trucks: '97 Benson and JoBuilt MB2-10 with any of these bodies. Mule, D7700, Yankee, Biff and Rubble with the sliding bed.
@@ -38,6 +42,7 @@ The mod also keeps the forklift pallet handling and the D7700 cherry picker cont
 | --- | --- | --- |
 | Enable mod | `Enabled` | 1 |
 | Steel ramp on box bodies | `BoxRamp` | 1 |
+| Steel ramp plate (1 full width, 2 truck width, 3 other sheet) | `RampPlate` | 1 |
 
 With the box ramp off, a deployed ramp can still be stowed and a car in the box still gets a ramp to leave.
 

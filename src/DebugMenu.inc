@@ -2,6 +2,7 @@ namespace debugMenu {
 using Handle = uint64_t;
 using Action = void(VISE_CALL *)(void *);
 using Toggle = void(VISE_CALL *)(void *, int32_t);
+using Pick = void(VISE_CALL *)(void *, int32_t);
 using Slot = void(VISE_CALL *)();
 struct Api {
     uint32_t size;
@@ -12,7 +13,10 @@ struct Api {
     vise_status_t(VISE_CALL *toggle)(const char *, const char *, const char *, int32_t, Toggle, void *, Handle *);
     Slot unregisterItem, setToggle;
     int32_t(VISE_CALL *open)();
-    Slot number, decimal, list, header, setNumber, setDecimal, setIndex;
+    Slot number, decimal;
+    vise_status_t(VISE_CALL *list)(const char *, const char *, const char *, const char *const *, uint32_t, int32_t,
+                                   Pick, void *, Handle *);
+    Slot header, setNumber, setDecimal, setIndex;
     vise_status_t(VISE_CALL *info)(const char *, const char *, const char *, Handle *);
     vise_status_t(VISE_CALL *update)(Handle, const char *);
 };
@@ -44,6 +48,10 @@ static void VISE_CALL toggleMaster(void *, int32_t on) {
 }
 static void VISE_CALL toggleBoxRamp(void *, int32_t on) {
     settings::boxRamp = on != 0;
+    settings::dirty = true;
+}
+static void VISE_CALL pickPlate(void *, int32_t index) {
+    settings::setRampLook(index);
     settings::dirty = true;
 }
 static void detach() {
@@ -82,11 +90,14 @@ static void tick() {
     }
     owner = api;
     menuLanguage = uiText::current();
+    static constexpr const char *plates[] = {"1", "2", "3"};
     Handle toggle{};
     if (api->toggle(id, uiText::get(uiText::Id::Master), uiText::get(uiText::Id::MasterHelp), settings::master,
                     toggleMaster, nullptr, &toggle) != VISE_OK ||
         api->toggle(id, uiText::get(uiText::Id::BoxRamp), uiText::get(uiText::Id::BoxRampHelp), settings::boxRamp,
                     toggleBoxRamp, nullptr, &toggle) != VISE_OK ||
+        (api->list && api->list(id, uiText::get(uiText::Id::RampPlate), uiText::get(uiText::Id::RampPlateHelp), plates,
+                                settings::RampLooks, settings::rampLook, pickPlate, nullptr, &toggle) != VISE_OK) ||
         api->action(id, uiText::get(uiText::Id::Log), uiText::get(uiText::Id::LogHelp), report,
                     nullptr, &toggle) != VISE_OK)
         detach();
