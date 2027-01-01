@@ -10,7 +10,7 @@ Based on Enhanced Trucks 0.9.67 by GrandBirdWatch, changed from 2027-01-01.
 - Slide the steel ramp out from under the deck instead of showing it at full length behind the truck. It stays parallel to the deck on slopes and takes 4.8 seconds.
 - Add a menu choice between three ramp plates. Plates 2 and 3 have not been checked in the game yet.
 - Leave the MB2-10 bed with folding ramps (`d546a57a`) to its own ramps.
-- Tie cars down with four native straps on flat beds, in boxes and on beds with their own ramps. Release from the driver's seat with D-pad right. The game's own carrier straps are drawn on the car, and its unhook prompt is offered as on the sliding bed. Where the game does not show that prompt, a drawn hint shows the button. Straps and prompt have not been checked in the game yet.
+- Tie cars down with four native straps on flat beds, in boxes and on beds with their own ramps. Release from the driver's seat with D-pad right. The game's own carrier straps are drawn on the car, and its unhook prompt is offered as on the sliding bed. Where the game does not show that prompt, a drawn hint shows the button.
 - Remove the vehicle delivery jobs with their dispatcher, map markers, payments and debug options.
 - Use an own plugin, INI, menu and sound path. Stay off while Enhanced Trucks is loaded.
 - Remove the installer, setup and release scripts of Enhanced Trucks.
