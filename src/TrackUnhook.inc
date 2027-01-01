@@ -1,7 +1,46 @@
-// The game drops the carrier's unhook action a moment after granting it when
-// the driver's car is not in a native load slot, and a HUD prompt is accepted
-// but not drawn there. On beds without that slot draw the hint at the bottom
-// right through the VISE overlay for as long as the car can be released.
+// The game offers the unhook action anew on every update while a car stands in
+// a carrier's load slot (0x874850) and drops one that is granted only once.
+// Make the same offer for a car on a bed without such a slot.
+namespace unhookOffer {
+struct State {
+    bool ready{}, completed{};
+};
+#ifndef MULE_TEST
+static State renew(Entity car) {
+    using MakeTarget = void *(*)(void *, const void *);
+    using Offer = unsigned char *(*)(void *, uint32_t, const void *);
+    using Ready = bool (*)(const void *, bool, bool, int);
+    static constexpr unsigned char offerSig[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57,
+                                                 0x55, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x8d,
+                                                 0xb1, 0x88, 0x01, 0x04, 0x00};
+    static constexpr unsigned char targetSig[] = {0x56, 0x48, 0x83, 0xec, 0x20, 0xc5, 0xf8, 0x57,
+                                                  0xc0, 0x45, 0x31, 0xc0, 0x48, 0x89, 0xce};
+    static constexpr unsigned char readySig[] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28,
+                                                 0x44, 0x89, 0xcb, 0x44, 0x89, 0xc6, 0x89, 0xd5};
+    size_t size{};
+    auto image = static_cast<unsigned char *>(getGameImage(&size));
+    if (!image || size < 0xa9b3e20 || getGameVersion() != 1794606036u ||
+        memcmp(image + 0x417e80, offerSig, sizeof offerSig) ||
+        memcmp(image + 0x5224aa0, targetSig, sizeof targetSig) ||
+        memcmp(image + 0x5071430, readySig, sizeof readySig))
+        return {};
+    unsigned char *manager{};
+    PoseView rig{};
+    if (!PoseView::read(image + 0xa9b3e18, manager) || !manager || !rig.bind(car) || !rig.vehicle)
+        return {};
+    alignas(16) unsigned char target[0x80]{};
+    reinterpret_cast<MakeTarget>(image + 0x5224aa0)(target, rig.vehicle);
+    auto *action = reinterpret_cast<Offer>(image + 0x417e80)(manager, 0x17493a6fu, target);
+    uint32_t flags{};
+    if (!action || !PoseView::read(action + 0x88, flags))
+        return {};
+    return {reinterpret_cast<Ready>(image + 0x5071430)(action, true, true, 0), (flags >> 20 & 1) != 0};
+}
+#endif
+} // namespace unhookOffer
+
+// Where the game does not take the offer, draw the hint at the bottom right
+// through the VISE overlay for as long as the car can be released.
 namespace unhookHint {
 // The script thread renews the time, so a stalled script or a closed seat
 // takes the hint down by itself.
@@ -37,26 +76,38 @@ static void VISE_CALL draw(void *, const vise_draw_api_v1 *d) {
 struct UnhookPrompt {
     static constexpr Hash control = 0x5d1bfa76u;
     float held{};
-    bool armed{}, shown{};
+    bool armed{}, shown{}, offered{};
+    float missing = .5f; // Since the game last showed its own prompt.
 
     void hide() {
         unhookHint::shownAt = 0;
         *this = {};
     }
-    bool poll(float dt) {
-        unhookHint::shownAt = GetTickCount64();
-        if (!shown)
+    bool poll(float dt, unhookOffer::State game = {}) {
+        missing = game.ready ? 0 : missing + dt;
+        if (game.ready && !offered) {
+            offered = true;
+            logLine("Tracks: the game offers its own unhook prompt.");
+        }
+        const bool own = missing >= 1.f;
+        unhookHint::shownAt = own ? GetTickCount64() : 0;
+        if (own && !shown) {
+            shown = true;
             logLine("Tracks: unhook hint shown.");
-        shown = true;
+        }
         // The input can be masked in an ordinary car. Holding it still works.
         const bool pressed = PAD::IS_CONTROL_JUST_PRESSED(0, control);
         const bool down =
             game::invoke<float>(vise::natives::PAD::GET_CONTROL_UNBOUND_NORMAL, 0, control) > .5f;
         if (!armed) { // Ignore a button held since before the hint.
-            armed = !pressed && !down;
+            armed = !pressed && !down && !game.completed;
             return false;
         }
         held = down ? held + dt : 0;
+        if (game.completed) {
+            logLine("Tracks: unhook by the game's prompt.");
+            return true;
+        }
         if (!pressed && held < HoldMs * .001f)
             return false;
         logLine(pressed ? "Tracks: unhook by control." : "Tracks: unhook by hold.");
@@ -96,7 +147,7 @@ struct TrackUnhook {
             action.truck = truck;
         }
         if (!transporter(truck)) {
-            if (fixed.poll(dt)) {
+            if (fixed.poll(dt, unhookOffer::renew(driver))) {
                 clear();
                 trackControl();
             }

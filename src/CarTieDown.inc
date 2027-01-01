@@ -53,7 +53,130 @@ static bool holds(const TrackMount &m) {
             return false;
     return true;
 }
+// The constraints are invisible. Draw the game's own carrier straps over them.
+// Build 1.0.2.1: _ROPE_CREATE reads optional values, each after a byte that
+// states whether it is set, and a list of attachments.
+namespace webbing {
+constexpr size_t EndSize = 0xe0, ListHeader = 0x28;
+struct Request {
+    alignas(16) unsigned char values[0xf0]{};
+    // The attachments start at 0x28 and hold vectors, so the list itself lies
+    // eight bytes past a 16 byte boundary.
+    alignas(16) unsigned char storage[8 + ListHeader + 2 * EndSize]{};
+    unsigned char *list() { return storage + 8; }
+};
+template <class T> static void put(unsigned char *at, size_t offset, T value) { memcpy(at + offset, &value, sizeof value); }
+
+static void describe(Request &r, Entity truck, V onTruck, Entity car, V onCar) {
+    auto *v = r.values;
+    // The same values as the sliding bed's straps (0x19a22c0).
+    put(v, 0x00, uint8_t(1)), put(v, 0x04, 0x86dc224cu);  // Rope type.
+    put<const void *>(v, 0x08, r.list());
+    put(v, 0xa0, uint8_t(1)), put(v, 0xa4, .001f);        // Slack.
+    put(v, 0xc4, uint8_t(1)), put(v, 0xc8, 0);            // No points in between.
+    for (size_t flag : {0xd4, 0xd6, 0xd8})                // Set, but off.
+        put(v, flag, uint8_t(1));
+    auto *list = r.list();
+    put(list, 0x08, 2);
+    put(list, 0x10, int(EndSize));
+    for (int i = 0; i < 2; ++i) {
+        auto *end = list + ListHeader + i * EndSize;
+        put(end, 0x10, uint8_t(1));
+        put(end, 0x1c, uint8_t(2));                       // Tied to an end of the rope.
+        put(end, 0x20, uint16_t(i ? 0 : 1));
+        put(end, 0x80, i ? car : truck);
+        put(end, 0xa0, uint8_t(1));                       // Position in the vehicle's space.
+        V at = i ? onCar : onTruck;
+        at._w = 0;
+        put(end, 0xb0, at);
+        put(end, 0xd0, uint8_t(1));
+    }
+}
+#ifdef MULE_TEST
+static bool supported() { return fake::strapsReady; }
+#else
+static bool supported() {
+    size_t size{};
+    auto image = static_cast<unsigned char *>(getGameImage(&size));
+    return image && size > 0x44802c4 && getGameVersion() == 1794606036u &&
+           !memcmp(image + 0x44801f0, "\x55\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x53\x48\x81\xec\x38\x02\0\0", 19) &&
+           !memcmp(image + 0x4480968, "\x48\x8d\x44\x08\x28", 5);
+}
+#endif
+// Cars have a strap bone at each corner for the carrier.
+static bool carPoint(const PoseView &rig, Entity car, int i, V &out) {
+#ifdef MULE_TEST
+    (void)rig, (void)car, (void)i, (void)out;
+    return false;
+#else
+    static constexpr uint32_t bones[4] = {0x8924db8au, 0xe7f1360du, 0xb79f3882u, 0x0d6280efu};
+    const int slot = rig.slot(GET_ENTITY_BONE_INDEX_BY_NAME(car, bones[i]));
+    Pose at{};
+    if (slot < 0 || !PoseView::read(rig.modelPose(slot), at) ||
+        !(fabsf(at.p.x) < 2.f && fabsf(at.p.y) < 5.f && fabsf(at.p.z) < 2.f))
+        return false;
+    out = at.p;
+    return true;
+#endif
+}
+} // namespace webbing
+static void undress(TrackMount &m) {
+    for (Entity &rope : m.webbing) {
+        if (rope.valid()) {
+            alignas(16) Entity handle = rope;
+            game::invoke<void>(vise::natives::PHYSICS::_ROPE_DELETE, &handle);
+        }
+        rope = {};
+    }
+}
+static bool dressed(const TrackMount &m) { return m.webbing[3].valid(); }
+static bool dress(TrackMount &m, Entity truck, Entity car, uint64_t key, float floor) {
+    undress(m);
+    if (!webbing::supported())
+        return false;
+    alignas(16) V lo{}, hi{};
+    bounds(key, lo, hi);
+    PoseView rig{};
+    const bool bound = rig.bind(car);
+    V ends[4]{};
+    bool own = bound;
+    for (int i = 0; i < 4 && own; ++i)
+        own = webbing::carPoint(rig, car, i, ends[i]);
+    if (!own)
+        for (int i = 0; i < 4; ++i)
+            ends[i] = {(lo.x + hi.x) * .5f + (i & 1 ? .32f : -.32f) * (hi.x - lo.x),
+                       (lo.y + hi.y) * .5f + (i & 2 ? .40f : -.40f) * (hi.y - lo.y), lo.z + (hi.z - lo.z) * .22f};
+    const V middle = relative(truck, car);
+    for (int i = 0; i < 4; ++i) {
+        // Down to the floor, outward and a little past the car.
+        V at = GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(truck, point(car, ends[i].y, ends[i].x, ends[i].z));
+        const float side = at.x < middle.x ? -1.f : 1.f, end = at.y < middle.y ? -1.f : 1.f;
+        at.x = fmaxf(-1.10f, fminf(1.10f, at.x + side * .35f));
+        at.y += end * .45f;
+        at.z = floor + .03f;
+        webbing::Request request{};
+        webbing::describe(request, truck, at, car, ends[i]);
+        m.webbing[i] = game::invoke<Entity>(vise::natives::PHYSICS::_ROPE_CREATE,
+                                            static_cast<const void *>(request.values));
+        if (!m.webbing[i].valid()) {
+            undress(m);
+            return false;
+        }
+    }
+    logLine(own ? "Straps: visible straps on the car's own points." : "Straps: visible straps on estimated points.");
+    return true;
+}
+// The rope type may still have to load, so try again for a while.
+static void keepDressed(float dt, Cargo &load) {
+    auto &m = load.mount;
+    if (m.releasing || dressed(m) || m.dressTries >= 10 || (m.dressDelay -= dt) > 0)
+        return;
+    m.dressDelay = 1.f;
+    if (!dress(m, load.truck, load.car, load.model, load.bed) && ++m.dressTries == 10)
+        logLine("Straps: no visible straps, the car is still held.");
+}
 static void cut(TrackMount &m) {
+    undress(m);
     for (uint32_t &id : m.strap) {
         if (id)
             game::invoke<void>(vise::natives::PHYSICS::_REMOVE_CONSTRAINT, int(id));
@@ -129,7 +252,7 @@ static void monitor(float dt, Ramp &ramp, Cargo &load) {
             logLine(line);
         }
         if (holds(m))
-            return;
+            return keepDressed(.12f, load);
         if (play < .60f) { // Still in place: put the lost strap back.
             if (m.repairDelay > 0)
                 return;

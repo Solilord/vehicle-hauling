@@ -87,6 +87,9 @@ struct TrackMount {
     bool strapped{}; // Held by tieDown instead of the rigid attachment.
     uint32_t strap[4]{};
     float play{};
+    Entity webbing[4]{}; // The straps the player sees, see tieDown::dress.
+    float dressDelay{};
+    int dressTries{};
 };
 struct Cargo {
     Entity truck, car;
@@ -1979,6 +1982,7 @@ static void run() {
         for (auto it = vehicleStates.begin(); it != vehicleStates.end();) {
             auto &state = *it;
             if (!same(state.entity, state.key)) {
+                tieDown::undress(state.cargo.mount);
                 eraseVehicle(state);
                 it = vehicleStates.erase(it);
                 continue;

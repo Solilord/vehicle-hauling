@@ -27,6 +27,8 @@ int rigidCalls;
 bool strapsReady; // Off: the rigid fallback is tested.
 uint32_t straps[4];
 int strapCalls;
+int ropesAlive, ropeCalls, ropeRefusals;
+float ropeFloor;
 bool strapHeld(uint32_t id) {
     for (uint32_t s : straps)
         if (id && s == id)
@@ -142,7 +144,7 @@ void reset() {
     sheetVisible = onSurface = hideMiss = transparent = false;
     oldSupport = ignoreSheet = false;
     rigid = trackStatic = trackCollisionOff = false;
-    rigidCalls = strapCalls = 0;
+    rigidCalls = strapCalls = ropesAlive = ropeCalls = ropeRefusals = 0;
     strapsReady = false;
     memset(straps, 0, sizeof straps);
     carModel = 99;
@@ -621,6 +623,35 @@ uint64_t *invoke() {
                 }
         return result(id);
     }
+    case vise::natives::PHYSICS::_ROPE_CREATE: {
+        const auto *v = arg<const unsigned char *>(0);
+        auto at = [](const unsigned char *from, size_t offset, auto value) {
+            memcpy(&value, from + offset, sizeof value);
+            return value;
+        };
+        const auto *list = at(v, 8, static_cast<const unsigned char *>(nullptr));
+        assert(v[0] == 1 && at(v, 4, 0u) == 0x86dc224cu && at(list, 8, 0) == 2 && at(list, 0x10, 0) == 0xe0);
+        assert(!(uintptr_t(v) & 15) && (uintptr_t(list) & 15) == 8);
+        const auto *first = list + 0x28, *second = first + 0xe0;
+        assert(at(first, 0x80, Entity{}) == truck && at(second, 0x80, Entity{}) == car);
+        assert(at(first, 0x20, uint16_t{}) == 1 && at(second, 0x20, uint16_t{}) == 0);
+        const V floor = at(first, 0xb0, V{});
+        assert(fabsf(floor.x) < 1.11f && fabsf(floor.z - ropeFloor) < .01f);
+        if (ropeRefusals > 0) {
+            --ropeRefusals;
+            return result(Entity{});
+        }
+        ++ropesAlive;
+        return result(Entity{uint64_t(900 + ++ropeCalls), 1});
+    }
+    case vise::natives::PAD::IS_CONTROL_JUST_PRESSED:
+        return result(false);
+    case vise::natives::PAD::GET_CONTROL_UNBOUND_NORMAL:
+        return result(0.f);
+    case vise::natives::PHYSICS::_ROPE_DELETE:
+        assert(arg<const Entity *>(0)->valid() && ropesAlive > 0);
+        --ropesAlive;
+        return out;
     case vise::natives::PHYSICS::_REMOVE_CONSTRAINT:
         for (uint32_t &slot : straps)
             if (slot == arg<uint32_t>(0))
@@ -629,7 +660,7 @@ uint64_t *invoke() {
     case 0x6B68FAC1EAB5C3ADull:
         return result(h == car && arg<Entity>(2) == truck && (rigid || attached));
     default:
-        printf("Unexpected native %llx\n", (unsigned long long)fn);
+        fprintf(stderr, "Unexpected native %llx\n", (unsigned long long)fn);
         assert(false);
         return out;
     }
@@ -2278,11 +2309,15 @@ int main() {
         deck = 1.25f;
         carYaw = reverse ? 3.14159265f : 0.f;
         const V home{0, -1.2f, .84f};
+        ropeFloor = deck - .8f + .03f; // The truck origin of this mock is .8 m up.
+        ropeRefusals = reverse ? 2 : 0; // The rope type may load late.
         carAt = {0, -9.f, 0};
         drive(6);
         carAt = home;
         drive(40);
         assert(tied() && strapCalls == 4 && load.confirmed && connected(load));
+        drive(70);
+        assert(ropesAlive == 4);
         // The car keeps its own physics, so springs and doors go on working.
         assert(!rigid && !rigidCalls && !attached && !trackStatic && !trackCollisionOff);
         driver = truck;
@@ -2293,13 +2328,15 @@ int main() {
         straps[2] = 0; // The game dropped one.
         drive(40);
         assert(tied() && strapCalls == 8);
+        drive(30);
+        assert(ropesAlive == 4); // Replaced together with the lost strap.
         driver = car;
         assert(trackReleaseTruck(car) != truck);
         velocity = 0;
         assert(trackReleaseTruck(car) == truck);
         trackControl();
         drive(40);
-        assert(!straps[0] && !straps[1] && !straps[2] && !straps[3] && !load.car.valid() && strapCalls == 8);
+        assert(!straps[0] && !straps[1] && !straps[2] && !straps[3] && !load.car.valid() && strapCalls == 8 && !ropesAlive);
         carAt = {0, -9.f, 0};
         drive(6);
         carAt = home;
@@ -2308,10 +2345,24 @@ int main() {
         carAt = {3.f, -9.f, 0}; // Torn off.
         straps[0] = 0;
         drive(10);
-        assert(!load.car.valid() && !straps[1] && !straps[2] && !straps[3]);
+        assert(!load.car.valid() && !straps[1] && !straps[2] && !straps[3] && !ropesAlive);
         fixedBodyArrival = {};
     }
     puts("PASS straps hold a car with its own physics, are replaced when lost and cut on release");
+    {
+        // The game's prompt hides our hint, its completed action releases.
+        UnhookPrompt hint;
+        assert(!hint.poll(.05f, {true, false}) && !unhookHint::shownAt && hint.armed);
+        for (int i = 0; i < 30; ++i)
+            assert(!hint.poll(.05f, {}));
+        assert(unhookHint::shownAt);
+        assert(!hint.poll(.05f, {true, false}) && !unhookHint::shownAt);
+        assert(hint.poll(.05f, {true, true}));
+        hint.hide();
+        assert(!hint.poll(.05f, {true, true}) && !hint.armed); // Left over from before.
+        hint.hide();
+        puts("PASS the game's unhook prompt replaces the drawn hint and releases the car");
+    }
     puts("PASS the MB2-10 bed with folding ramps gets no steel ramp, a car driven onto any fixed body is held once per arrival and again after backing up");
     start();
     truckModel = Benson;
